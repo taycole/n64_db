@@ -1,1 +1,1 @@
-CS361 project - main program
+CS361 project - main program.

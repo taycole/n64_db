@@ -25,6 +25,7 @@
 // Globals --------------------------------------------------------------------
 char **db_err; // For SQLite3's errmsg
 
+
 // Helper structs and functions -----------------------------------------------
 
 /**
@@ -90,8 +91,8 @@ void d_str_append(D_String *str_arr, const char *s)
 {
     int s_len = strlen(s);
 
-    if (str_arr->size + s_len >= str_arr->capacity)
-        d_str_resize(str_arr, (str_arr->size + s_len) * 2);
+    if (str_arr->size + s_len + 1 >= str_arr->capacity)
+        d_str_resize(str_arr, (str_arr->size + s_len + 1) * 2);
 
     memcpy(&str_arr->data[str_arr->size], s, s_len);
     str_arr->size += s_len;
@@ -193,6 +194,71 @@ void reset_database(sqlite3 *db)
     }
 }
 
+/**
+ * Create: Add a game to the collection
+ */
+void add_to_collection(sqlite3 *db, const char* game_id)
+{
+    //placeholder text
+    printf("Adding game: \"Zelda: Ocarina of Time\" (ID: %s)\n\n"
+           "Enter collection details:\n\n", game_id);
+
+    // TODO: build SQL command with these
+    printf("Do you have the cart?\n(y/n) > ");
+    int option = get_input_char();
+
+    printf("\nIs it in the box?\n(y/n) > ");
+    option = get_input_char();
+
+    printf("\nDo you have the manual?\n(y/n) > ");
+    option = get_input_char();
+
+    printf("\nIs it sealed?\n(y/n) > ");
+    option = get_input_char();
+
+    // sqlite3_exec here
+    printf("\nSucessfully added the game to your collection!\n\n");
+}
+
+/**
+ * Read: Print all games in current collection
+ */
+void display_collection(sqlite3 *db)
+{
+    printf("Here's your current collection:\n\n");
+
+    // Placeholder text
+    printf("|---------------------------------------------------------|\n"
+           "| title: Zelda: Ocarina of Time                           |\n"
+           "| release_date: 1998                                      |\n"
+           "| developer: Nintendo                                     |\n"
+           "| publisher: Nintendo                                     |\n"
+           "| genre: Adventure                                        |\n"
+           "| score: 10.0                                             |\n"
+           "| Condition: cart [X], boxed [X], manual [X], sealed [X]  |\n"
+           "|---------------------------------------------------------|\n"
+           "| title: Donkey Kong 64                                   |\n"
+           "| release_date: 1999                                      |\n"
+           "| developer: Rare                                         |\n"
+           "| publisher: Nintendo                                     |\n"
+           "| genre: Platform                                         |\n"
+           "| score: 9.0                                              |\n"
+           "| Condition: cart [X], boxed [ ], manual [X], sealed [ ]  |\n"
+           "|---------------------------------------------------------|\n\n");
+
+    printf("\n\n");
+}
+
+/**
+ * Delete: Remove a game from your collection
+ */
+void delete_from_collection(sqlite3 *db, const char* game_id)
+{
+    // Placeholder text
+    printf("Deleting game \"Zelda: Ocarina of Time (ID: %s)...\n", game_id);
+    printf("Done!\n\n");
+}
+
 // Menus for CLI --------------------------------------------------------------
 
 /**
@@ -206,28 +272,77 @@ void menu_add_game(sqlite3 *db)
     if (get_input_str(input_buf, sizeof(input_buf)))
         die_db("menu_add_game error getting user input", db);
 
-    printf("\n\nYou entered: %s. Checking if exists in game_data...\n", input_buf);
+    printf("\n\nYou entered: \"%s\". Checking if exists in game_data...\n\n", input_buf);
 
     char command[128 + sizeof(input_buf)];
     snprintf(command, sizeof(command), "SELECT game_id "
                                        "FROM game_data "
                                        "WHERE title=\"%s\";", input_buf);
 
+    // TODO: Get whole row to fill in placeholder text
     char game_id[8];
     int rc = sqlite3_exec(db, command, get_one_field, game_id, db_err);
     if (rc) die_db("menu_add_game failed to run command", db);
 
     if (strlen(game_id) == 0) {
-        printf("Looks like the database doesn't have that game!\n");
+        printf("Looks like the database doesn't have that game!\nBack to main menu...\n");
         return;
     }
 
+    // Placeholder text
     printf("Game found! Here's the info:\n"
-           "Title:\n"
-           "Year:\n");
+           "|----------------------------------|\n"
+           "|  Title: Zelda: Ocarina of Time   |\n"
+           "|  Release Year: 1998              |\n"
+           "|  Developer: Nintendo             |\n"
+           "|  Publisher: Nintendo             |\n"
+           "|  Genre: Adventure                |\n"
+           "|  Score: 10.0 / 10.0              |\n"
+           "|----------------------------------|\n\n");
 
+    printf("Add to collection?\n(y/n) > ");
+
+    char option = get_input_char();
+    printf("\n");
+    if (option == 'y')
+        add_to_collection(db, game_id);
+    else
+        printf("Back to main menu...\n\n");
 }
 
+/**
+ * Sub-menu for finding and deleting a game from the collection
+ */
+void menu_delete_game(sqlite3 *db)
+{
+    char input_buf[256];
+
+    printf("Enter title of game to delete: ");
+    if (get_input_str(input_buf, sizeof(input_buf)))
+        die_db("menu_delete_game error getting user input", db);
+
+    printf("\n\nYou entered: \"%s\". Checking if exists in collection...\n\n", input_buf);
+
+    // Placeholder text
+    printf("Game found! Here's the info:\n"
+           "|----------------------------------|\n"
+           "|  Title: Zelda: Ocarina of Time   |\n"
+           "|  Release Year: 1998              |\n"
+           "|  Developer: Nintendo             |\n"
+           "|  Publisher: Nintendo             |\n"
+           "|  Genre: Adventure                |\n"
+           "|  Score: 10.0 / 10.0              |\n"
+           "|----------------------------------|\n\n");
+
+    printf("Are you sure you want to delete this from your collection?\n(y/n) > ");
+
+    char option = get_input_char();
+    printf("\n");
+    if (option == 'y')
+        delete_from_collection(db, "387");
+    else
+        printf("Back to main menu...\n\n");
+}
 
 int main(void)
 {
@@ -252,12 +367,14 @@ int main(void)
         "⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣦⣀⠀⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿\n"
         "⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿\n"
         "⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿\n\n"
-        "███  ██ ▄██▀▀▀ ██  ██    ▄████   ▄▄▄  ▄▄   ▄▄ ▄▄▄▄▄   ████▄   ▄▄▄ ▄▄▄▄▄▄ ▄▄▄  ▄▄▄▄   ▄▄▄   ▄▄▄▄ ▄▄▄▄▄\n"
-        "██ ▀▄██ ██▄▄▄  ▀█████   ██  ▄▄▄ ██▀██ ██▀▄▀██ ██▄▄    ██  ██ ██▀██  ██  ██▀██ ██▄██ ██▀██ ███▄▄ ██▄▄\n"
-        "██   ██ ▀█▄▄█▀     ██    ▀███▀  ██▀██ ██   ██ ██▄▄▄   ████▀  ██▀██  ██  ██▀██ ██▄█▀ ██▀██ ▄▄██▀ ██▄▄▄\n\n"
+        "███  ██ ▄██▀▀▀ ██  ██   ████▄   ▄▄▄ ▄▄▄▄▄▄ ▄▄▄  ▄▄▄▄   ▄▄▄   ▄▄▄▄ ▄▄▄▄▄\n"
+        "██ ▀▄██ ██▄▄▄  ▀█████   ██  ██ ██▀██  ██  ██▀██ ██▄██ ██▀██ ███▄▄ ██▄▄\n"
+        "██   ██ ▀█▄▄█▀     ██   ████▀  ██▀██  ██  ██▀██ ██▄█▀ ██▀██ ▄▄██▀ ██▄▄▄\n\n"
         "\x1b[0m" // set terminal to normal color
 
-        "Welcome! Interact with the database via the given options.\n\n"
+        "Welcome! The program lets you keep track of your Nintendo 64 game collection\n"
+        "via an interactive command-line interface.\n\n"
+        "Interact with the database via the given options.\n\n"
         );
 
     rc = sqlite3_open("./game_database.db", &db);
@@ -265,25 +382,31 @@ int main(void)
 
     // Main Menu
     while (option != '5') {
-        printf("Choose an option:\n"
-            "(1) Browse current collection\n"
-            "(2) Add a game to the collection\n"
-            "(3) Update a game's details in the collection (not implemented)\n"
-            "(4) Create or reset the database.\n"
-            "(5) Exit program\n"
-            "> ");
+        printf("|---------------------------------------|\n"
+               "|               Main Menu               |\n"
+               "|---------------------------------------|\n"
+               "|Choose an option:                      |\n"
+               "|(1) Display current collection         |\n"
+               "|(2) Add a game to the collection       |\n"
+               "|(3) Delete a game from your collection |\n"
+               "|(4) Create or reset the database.      |\n"
+               "|(5) Exit program                       |\n"
+               "|---------------------------------------|\n"
+               //"(x) Update a game's details in the collection (not implemented)\n"
+               "> ");
 
         option = get_input_char();
         printf("\n");
 
         switch(option) {
         case '1':
+            display_collection(db);
             break;
         case '2':
             menu_add_game(db);
             break;
         case '3':
-            printf("not yet implemented sorry.\n\n");
+            menu_delete_game(db);
             break;
         case '4':
             reset_database(db);

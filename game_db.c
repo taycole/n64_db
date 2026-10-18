@@ -9,9 +9,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <string.h>
 #include <sqlite3.h>
 
-// ------------ reference for wrapper function --------
+// ------------ reference for sqlite wrapper function --------
 // int sqlite3_exec(
 //   sqlite3*,                                  /* An open database */
 //   const char *sql,                           /* SQL to be evaluated */
@@ -24,7 +25,7 @@
 // Globals --------------------------------------------------------------------
 char **db_err; // For SQLite3's errmsg
 
-// Helper functions -----------------------------------------------------------
+// Helper structs and functions -----------------------------------------------
 
 /**
  * Helper function for error handling. Closes database before exiting.
@@ -36,12 +37,72 @@ void die_db(const char *msg, sqlite3 *db)
     exit(1);
 }
 
+// Strings that can grow dynamically
+typedef struct D_String {
+    size_t size;
+    size_t capacity;
+    char *data;
+} D_String;
+
+/**
+ * initialize dynamic string array with a given string or as empty if NULL
+ * passed.
+ */
+D_String *d_str_init(const char *s)
+{
+    D_String *new_str = malloc(sizeof(D_String));
+
+    if (s != NULL) {
+        int s_len = strlen(s);
+        new_str->size = s_len;
+        new_str->capacity = s_len * 2;
+        new_str->data = malloc(sizeof(*new_str->data) * new_str->capacity);
+        memcpy(new_str->data, s, s_len);
+    } else {
+        new_str->size = 0;
+        new_str->capacity = 4;
+        new_str->data = malloc(sizeof(*new_str->data) * new_str->capacity);
+    }
+    return new_str;
+}
+
+void d_str_free(D_String *str_arr)
+{
+    free(str_arr->data);
+    free(str_arr);
+}
+
+/**
+ * Resize the dynamic array to the given capacity
+ */
+void d_str_resize(D_String *str_arr, size_t new_capacity)
+{
+    if (new_capacity > 0 && new_capacity >= str_arr->size) {
+        str_arr->data = realloc(str_arr->data, new_capacity);
+        str_arr->capacity = new_capacity;
+    }
+}
+
+/**
+ * Appends a string to the end of the array
+ */
+void d_str_append(D_String *str_arr, const char *s)
+{
+    int s_len = strlen(s);
+
+    if (str_arr->size + s_len >= str_arr->capacity)
+        d_str_resize(str_arr, (str_arr->size + s_len) * 2);
+
+    memcpy(&str_arr->data[str_arr->size], s, s_len);
+    str_arr->size += s_len;
+}
+
 /**
  * Gets user input and returns the first char as the chosen option.
  */
 char get_input_char(void)
 {
-    char input_buf[255];
+    char input_buf[256];
     char option;
 
     fflush(stdout);
@@ -52,6 +113,34 @@ char get_input_char(void)
     sscanf(input_buf, "%c", &option);
     return option;
 }
+
+/**
+ * Helper function to read a string from user input into the given
+ * parameter. Strips the newline at the end.
+ */
+int get_input_str(char *input_buf, int buf_size)
+{
+    if (fgets(input_buf, buf_size, stdin) == NULL)
+        return 1;
+
+    //Strip the newline
+    input_buf[strlen(input_buf) - 1] = '\0';
+    return 0;
+}
+
+// sqlite3 callback functions -------------------------------------------------
+// Format: int (*callback)(void *, int, char **, char **)
+
+/**
+ * Helper function to get one field from SQL query result.
+ * TODO: replace with something more general
+ */
+int get_one_field(void *callback_arg, int col_count, char **strings_obtained, char **col_names)
+{
+    memcpy(callback_arg, strings_obtained[0], 8);
+    return 0;
+}
+
 
 // Database CRUD functionality ------------------------------------------------
 
@@ -93,15 +182,50 @@ void reset_database(sqlite3 *db)
     printf("\n");
 
     if (option == 'y') {
-        printf("RESETTING DATABASE!!\n\n");
         int rc = sqlite3_exec(db, command, NULL, NULL, db_err);
         if (rc) die_db("sqlite3_exec in reset_database", db);
+        printf("Database reset!!\n\n");
 
         // Load data from csv with a shell command for now
         system("sqlite3 game_database.db \".import --csv --skip 1 game_data.csv game_data\"");
     } else {
         printf("Backtracking, no reset\n\n");
     }
+}
+
+// Menus for CLI --------------------------------------------------------------
+
+/**
+ * Sub-menu to add a game to the collection.
+ */
+void menu_add_game(sqlite3 *db)
+{
+    char input_buf[256];
+
+    printf("Enter title of game to add: ");
+    if (get_input_str(input_buf, sizeof(input_buf)))
+        die_db("menu_add_game error getting user input", db);
+
+    printf("\n\nYou entered: %s. Checking if exists in game_data...\n", input_buf);
+
+    char command[128 + sizeof(input_buf)];
+    snprintf(command, sizeof(command), "SELECT game_id "
+                                       "FROM game_data "
+                                       "WHERE title=\"%s\";", input_buf);
+
+    char game_id[8];
+    int rc = sqlite3_exec(db, command, get_one_field, game_id, db_err);
+    if (rc) die_db("menu_add_game failed to run command", db);
+
+    if (strlen(game_id) == 0) {
+        printf("Looks like the database doesn't have that game!\n");
+        return;
+    }
+
+    printf("Game found! Here's the info:\n"
+           "Title:\n"
+           "Year:\n");
+
 }
 
 
@@ -145,7 +269,7 @@ int main(void)
             "(1) Browse current collection\n"
             "(2) Add a game to the collection\n"
             "(3) Update a game's details in the collection (not implemented)\n"
-            "(4) Create or reset the database according to the DDL.\n"
+            "(4) Create or reset the database.\n"
             "(5) Exit program\n"
             "> ");
 
@@ -156,6 +280,7 @@ int main(void)
         case '1':
             break;
         case '2':
+            menu_add_game(db);
             break;
         case '3':
             printf("not yet implemented sorry.\n\n");

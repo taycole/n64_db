@@ -2,7 +2,9 @@
 
 PRAGMA foreign_keys = ON;
 
+DROP TABLE IF EXISTS collection;
 DROP TABLE IF EXISTS game_data;
+
 CREATE TABLE game_data (
   game_id INT PRIMARY KEY,
   title TEXT not NULL,
@@ -13,7 +15,6 @@ CREATE TABLE game_data (
   score REAL
 );
 
-DROP TABLE IF EXISTS collection;
 CREATE TABLE collection (
   collection_id INT PRIMARY KEY,
   game_id INT UNIQUE not NULL,

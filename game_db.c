@@ -1,7 +1,7 @@
 // game_db.c
 //
 // Course project for CS361. Implements a SQLite database for retro game
-// collecting with a CLI. Focused on N64 games for now. Requires SQLite3.
+// collecting with a CLI. Focused on N64 games for now.
 //
 // Author: Taylor Cole
 
@@ -23,7 +23,7 @@
 
 
 // Globals --------------------------------------------------------------------
-char **db_err; // For SQLite3's errmsg
+char *db_err = NULL; // For SQLite3's errmsg
 
 
 // Helper structs and functions, mass of boilerplate --------------------------
@@ -34,6 +34,8 @@ char **db_err; // For SQLite3's errmsg
 void die_db(const char *msg, sqlite3 *db)
 {
     perror(msg);
+    //if (db_err != NULL) printf("db_err: %s\n", db_err);
+    printf("db_err: %s\n", sqlite3_errmsg(db));
     sqlite3_close(db);
     exit(1);
 }
@@ -139,6 +141,21 @@ void row_append_field(Row *r, D_String *field)
     r->data[r->size++] = field;
 }
 
+D_String **row_get_field_arr(Row *r)
+{
+    return r->data;
+}
+
+D_String *row_get_field(Row *r, size_t x)
+{
+    return r->data[x];
+}
+
+char *row_get_field_str(Row *r, size_t x)
+{
+    return r->data[x]->data;
+}
+
 // Stores an array of Rows from an SQL query
 typedef struct Table {
     size_t size;
@@ -180,11 +197,24 @@ void table_append_row(Table *t, Row *r)
     t->data[t->size++] = r;
 }
 
-char *table_get_field(Table *t, size_t x, size_t y)
+Row *table_get_row(Table *t, size_t x)
 {
-    Row *r = t->data[x];
-    D_String *field = r->data[y];
-    return field->data;
+    return t->data[x];
+}
+
+D_String **table_get_field_arr(Table *t, size_t x)
+{
+    return t->data[x]->data;
+}
+
+D_String *table_get_field(Table *t, size_t x, size_t y)
+{
+    return t->data[x]->data[y];
+}
+
+char *table_get_field_str(Table *t, size_t x, size_t y)
+{
+    return t->data[x]->data[y]->data;
 }
 
 /**
@@ -236,6 +266,9 @@ int get_input_str(char *input_buf, int buf_size)
     return 0;
 }
 
+/**
+ * Finds the maximum length among the fields of a row.
+ */
 int row_find_max_len(Row *r) {
     size_t max_len = 0;
     for (size_t i = 0; i < r->size; i++) {
@@ -243,6 +276,32 @@ int row_find_max_len(Row *r) {
             max_len = r->data[i]->size;
     }
     return (int)max_len;
+}
+
+/**
+ * Prints a '|---|' of a given length
+ */
+void print_bar(int length)
+{
+    printf("|");
+    for (int i = 0; i < length; i++)
+        printf("-");
+    printf("|\n");
+}
+
+/**
+ * Helper function to get checkbox values as array of chars to print. Stored
+ * in indexes 6, 7, 8, 9 of row.
+ */
+void get_checkbox_vals(Row *game_info, char *checkbox)
+{
+    for (size_t i = 6; i < 10; i++) {
+        char *val = row_get_field_str(game_info, i);
+        if (val[0] == '1')
+            checkbox[i-6] = 'X';
+        else
+            checkbox[i-6] = ' ';
+    }
 }
 
 // sqlite3 callback functions -------------------------------------------------
@@ -286,7 +345,7 @@ void reset_database(sqlite3 *db)
         D_String *command = read_file_to_buf("./n64_ddl.sql");
         if (!command) die_db("Error loading file in reset_database", db);
 
-        int rc = sqlite3_exec(db, command->data, NULL, NULL, db_err);
+        int rc = sqlite3_exec(db, command->data, NULL, NULL, &db_err);
         if (rc) die_db("sqlite3_exec in reset_database", db);
 
         d_str_free(command);
@@ -307,7 +366,6 @@ void add_to_collection(sqlite3 *db, Row *game_row)
 
     int c_info[4] = {0, 0, 0, 0};
 
-    // TODO: build SQL command with these
     printf("Do you have the cart?\n(y/n) > ");
     char option = get_input_char();
     if (option == 'y') c_info[0] = 1;
@@ -330,7 +388,7 @@ void add_to_collection(sqlite3 *db, Row *game_row)
              "VALUES (%s, %d, %d, %d, %d);",
              game_id, c_info[0], c_info[1], c_info[2], c_info[3]);
 
-    int rc = sqlite3_exec(db, command, NULL, NULL, db_err);
+    int rc = sqlite3_exec(db, command, NULL, NULL, &db_err);
     if (rc) die_db("sqlite3_exec in add_to_collection", db);
 
     printf("\nSuccessfully added the game to your collection!\n\n");
@@ -341,7 +399,20 @@ void add_to_collection(sqlite3 *db, Row *game_row)
  */
 void display_collection(sqlite3 *db)
 {
-    // Placeholder text
+    // load all the data
+    Table *collection = table_init();
+
+    char *command = "SELECT game_data.title, game_data.release_date, "
+                        "game_data.developer, game_data.publisher, "
+                        "game_data.genre, game_data.score, "
+                        "collection.cart, collection.boxed, "
+                        "collection.manual, collection.sealed "
+                    "FROM game_data JOIN collection "
+                    "ON collection.game_id = game_data.game_id";
+
+    int rc = sqlite3_exec(db, command, get_select_result, collection, &db_err);
+    if (rc) die_db("sqlite3_exec in display_collection", db);
+
     while (1) {
         printf("Would you like to see all information or just a list of titles?\n\n"
                "|---------------------------------------|\n"
@@ -353,36 +424,33 @@ void display_collection(sqlite3 *db)
 
         char option = get_input_char();
         if (option == '1') {
-            printf(
-                "|---------------------------------------------------------|\n"
-                "| title: Zelda: Ocarina of Time                           |\n"
-                "| release_date: 1998                                      |\n"
-                "| developer: Nintendo                                     |\n"
-                "| publisher: Nintendo                                     |\n"
-                "| genre: Adventure                                        |\n"
-                "| score: 10.0                                             |\n"
-                "| Condition: cart [X], boxed [X], manual [X], sealed [X]  |\n"
-                "| collection_id: 1                                        |\n"
-                "|---------------------------------------------------------|\n"
-                "| title: Donkey Kong 64                                   |\n"
-                "| release_date: 1999                                      |\n"
-                "| developer: Rare                                         |\n"
-                "| publisher: Nintendo                                     |\n"
-                "| genre: Platform                                         |\n"
-                "| score: 9.0                                              |\n"
-                "| Condition: cart [X], boxed [ ], manual [X], sealed [ ]  |\n"
-                "| collection_id: 2                                        |\n"
-                "|---------------------------------------------------------|\n\n"
-                );
+            print_bar(57);
+            for (size_t i = 0; i < collection->size; i++) {
+                Row *game_info = table_get_row(collection, i);
+                char checkbox[4];
+                get_checkbox_vals(game_info, checkbox);
+
+                printf("| Title: %-49s|\n"
+                       "| Release Date: %-42s|\n"
+                       "| Developer: %-45s|\n"
+                       "| Publisher: %-45s|\n"
+                       "| Genre: %-49s|\n"
+                       "| Score: %-49s|\n"
+                       "| Condition: cart [%c], boxed [%c], manual [%c], sealed [%c]  |\n",
+                       row_get_field_str(game_info, 0), row_get_field_str(game_info, 1),
+                       row_get_field_str(game_info, 2), row_get_field_str(game_info, 3),
+                       row_get_field_str(game_info, 4), row_get_field_str(game_info, 5),
+                       checkbox[0], checkbox[1], checkbox[2], checkbox[3]);
+
+                print_bar(57);
+            }
             break;
         } else if (option == '2') {
-            printf(
-                "|-------------------------------|\n"
-                "| title: Zelda: Ocarina of Time |\n"
-                "|-------------------------------|\n"
-                "| title: Donkey Kong 64         |\n"
-                "|-------------------------------|\n\n"
-                );
+            print_bar(44);
+            for (size_t i = 0; i < collection->size; i++) {
+                printf("|  Title: %-35s|\n", table_get_field_str(collection, i, 0));
+                print_bar(44);
+            }
             break;
         }
         else {
@@ -390,6 +458,7 @@ void display_collection(sqlite3 *db)
             continue;
         }
     }
+    table_free(collection);
     printf("Back to main menu...\n\n");
 }
 
@@ -426,7 +495,7 @@ void menu_add_game(sqlite3 *db)
         snprintf(command, sizeof(command), "SELECT * FROM game_data "
                                            "WHERE title=\"%s\";", input_buf);
 
-        int rc = sqlite3_exec(db, command, get_select_result, t_result, db_err);
+        int rc = sqlite3_exec(db, command, get_select_result, t_result, &db_err);
         if (rc) die_db("menu_add_game failed to run command", db);
 
         if (t_result->size == 0) {
@@ -490,7 +559,7 @@ void menu_delete_game(sqlite3 *db)
 
         // TODO: Get whole row to fill in placeholder text
         char game_id[8] = {0};
-        int rc = sqlite3_exec(db, command, get_select_result, game_id, db_err);
+        int rc = sqlite3_exec(db, command, get_select_result, game_id, &db_err);
         if (rc) die_db("menu_add_game failed to run command", db);
 
         if (strlen(game_id) == 0) {

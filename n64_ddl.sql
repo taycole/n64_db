@@ -6,7 +6,7 @@ DROP TABLE IF EXISTS collection;
 DROP TABLE IF EXISTS game_data;
 
 CREATE TABLE game_data (
-  game_id INT PRIMARY KEY,
+  game_id INTEGER PRIMARY KEY,
   title TEXT not NULL,
   release_date TEXT,
   developer TEXT,
@@ -16,8 +16,8 @@ CREATE TABLE game_data (
 );
 
 CREATE TABLE collection (
-  collection_id INT PRIMARY KEY,
-  game_id INT UNIQUE not NULL,
+  collection_id INTEGER PRIMARY KEY,
+  game_id INTEGER UNIQUE not NULL,
   cart BOOLEAN,
   boxed BOOLEAN,
   manual BOOLEAN,

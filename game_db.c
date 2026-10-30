@@ -1,7 +1,7 @@
 // game_db.c
 //
 // Course project for CS361. Implements a SQLite database for retro game
-// collecting with a CLI. Focused on N64 games for now.
+// collecting with a CLI. Focused on Nintendo 64 games.
 //
 // Author: Taylor Cole
 
@@ -12,7 +12,7 @@
 #include <string.h>
 #include <sqlite3.h>
 
-// ------------ reference for sqlite wrapper function --------
+// reference for sqlite wrapper function --------------------------------------
 // int sqlite3_exec(
 //   sqlite3*,                                  /* An open database */
 //   const char *sql,                           /* SQL to be evaluated */
@@ -21,13 +21,11 @@
 //   char **errmsg                              /* Error msg written here */
 // );
 
+// Defines, structs -----------------------------------------------------------
+
 // Used to color parts of terminal green
-#define G_ON     "\x1b[32m"
-#define G_OFF    "\x1b[0m"
-
-// Globals and structs --------------------------------------------------------
-
-char *db_err = NULL; // For SQLite3's errmsg
+#define     G_ON     "\x1b[32m"
+#define     G_OFF    "\x1b[0m"
 
 // Strings that can grow D_ynamically
 typedef struct D_String {
@@ -36,14 +34,14 @@ typedef struct D_String {
     char *data;
 } D_String;
 
-// Stores an array of strings as a row from an SQL query
+// Stores an array of strings as a Row from an SQL query
 typedef struct Row {
     size_t size;
     size_t capacity;
     D_String **data;
 } Row;
 
-// Stores an array of Rows from an SQL query
+// Stores an array of Rows as a Table from an SQL query
 typedef struct Table {
     size_t size;
     size_t capacity;
@@ -78,12 +76,12 @@ char *table_get_field_str(Table *t, size_t x, size_t y);
 // Helper functions
 void die_db(const char *msg, sqlite3 *db);
 D_String *read_file_to_buf(const char* filename);
-char get_input_char(void);
+char get_input_char(const char *valid_chars);
 int get_input_str(char *input_buf, int buf_size);
 int row_find_max_len(Row *r);
 void print_bar(int length);
 void get_checkbox_vals(Row *game_info, char *checkbox);
-void print_collection(Table *collection);
+void print_collection(Table *collection, const char option);
 
 // sqlite3 callback functions
 int get_select_result(void *table, int col_count, char **strings_obtained, char **col_names);
@@ -137,8 +135,7 @@ int main(void)
         "Interface is designed to be as simple as possible to reduce cognitive load\n"
         "and make the software easy to engage with using only the keyboard.\n\n"
 
-        "Interact with the database via the given options.\n\n"
-        );
+        "Interact with the database via the given options.\n\n");
 
     rc = sqlite3_open("./n64_database.db", &db);
     if (rc) die_db("Couldn't open database", db);
@@ -156,12 +153,9 @@ int main(void)
                "|(4) "G_OFF"Create or reset the database"G_ON"       |\n"
                "|(5) "G_OFF"Exit program"G_ON"                       |\n"
                "|---------------------------------------|\n"
-               G_OFF
-               //"(x) Update a game's details in the collection (not implemented)\n"
-               "> ");
+               G_OFF);
 
-        option = get_input_char();
-        printf("\n");
+        option = get_input_char("12345");
 
         switch(option) {
         case '1':
@@ -180,7 +174,7 @@ int main(void)
             printf("Bye!!\n");
             break;
         default:
-            printf("bad input! Try again\n\n");
+            die_db("problem with get_input_char", db);
             break;
         }
     }
@@ -188,7 +182,7 @@ int main(void)
     return 0;
 }
 
-// Helper functions, mass of boilerplate --------------------------
+// Helper functions, mass of boilerplate --------------------------------------
 
 /**
  * Helper function for error handling. Closes database before exiting.
@@ -196,7 +190,6 @@ int main(void)
 void die_db(const char *msg, sqlite3 *db)
 {
     perror(msg);
-    //if (db_err != NULL) printf("db_err: %s\n", db_err);
     printf("db_err: %s\n", sqlite3_errmsg(db));
     sqlite3_close(db);
     exit(1);
@@ -379,18 +372,33 @@ D_String *read_file_to_buf(const char* filename)
 /**
  * Gets user input and returns the first char as the chosen option.
  */
-char get_input_char(void)
+char get_input_char(const char *valid_chars)
 {
     char input_buf[256];
     char option;
 
-    fflush(stdout);
+    while (1) {
+        printf("> ");
+        fflush(stdout);
 
-    if (fgets(input_buf, sizeof(input_buf), stdin) == NULL)
-        return '!';  // bad input
+        if (fgets(input_buf, sizeof(input_buf), stdin) == NULL) {
+            printf("\nBad input! Try again.\n\n");
+            continue;
+        }
+        sscanf(input_buf, "%c", &option);
+        printf("\n");
 
-    sscanf(input_buf, "%c", &option);
-    return option;
+        if (valid_chars != NULL) {
+            int len = strlen(valid_chars);
+            for (int i = 0; i < len; i++) {
+                if (option == valid_chars[i])
+                    return option;
+            }
+            printf("Bad input! Try again\n\n");
+            continue;
+        }
+        return option;
+    }
 }
 
 /**
@@ -399,8 +407,11 @@ char get_input_char(void)
  */
 int get_input_str(char *input_buf, int buf_size)
 {
+    printf("> ");
     if (fgets(input_buf, buf_size, stdin) == NULL)
         return 1;
+
+    printf("\n");
 
     //Strip the newline
     input_buf[strlen(input_buf) - 1] = '\0';
@@ -447,10 +458,23 @@ void get_checkbox_vals(Row *game_info, char *checkbox)
 }
 
 /**
- * Print game info for games in collection.
+ * Print game info for games in collection. Asks user if they want to display
+ * it all or just a list of titles.
+ * TODO: Use image service to display the box art.
  */
-void print_collection(Table *collection)
+void print_collection(Table *collection, const char option)
 {
+    // Titles only
+    if (option == '2') {
+        print_bar(44);
+        for (size_t i = 0; i < collection->size; i++) {
+            printf(G_ON"|  Title:"G_OFF" %-35s"G_ON"|\n", table_get_field_str(collection, i, 0));
+            print_bar(44);
+        }
+        return;
+    }
+
+    // Everything
     print_bar(57);
     for (size_t i = 0; i < collection->size; i++) {
         Row *game_info = table_get_row(collection, i);
@@ -505,16 +529,15 @@ int get_select_result(void *table, int col_count, char **strings_obtained, char 
 void reset_database(sqlite3 *db)
 {
     printf("Are you sure you want to reset the database? "
-           "Collection data will be lost.\n(y/n) > ");
+           "Collection data will be lost.\n(y/n)");
 
-    int option = get_input_char();
-    printf("\n");
+    int option = get_input_char("yn");
 
     if (option == 'y') {
         D_String *command = read_file_to_buf("./n64_ddl.sql");
         if (!command) die_db("Error loading file in reset_database", db);
 
-        int rc = sqlite3_exec(db, command->data, NULL, NULL, &db_err);
+        int rc = sqlite3_exec(db, command->data, NULL, NULL, NULL);
         if (rc) die_db("sqlite3_exec in reset_database", db);
 
         d_str_free(command);
@@ -535,20 +558,20 @@ void add_to_collection(sqlite3 *db, Row *game_row)
 
     int c_info[4] = {0, 0, 0, 0};
 
-    printf("Do you have the cart?\n(y/n) > ");
-    char option = get_input_char();
+    printf("Do you have the cart?\n(y/n) ");
+    char option = get_input_char("yn");
     if (option == 'y') c_info[0] = 1;
 
-    printf("\nIs it in the box?\n(y/n) > ");
-    option = get_input_char();
+    printf("Is it in the box?\n(y/n) ");
+    option = get_input_char("yn");
     if (option == 'y') c_info[1] = 1;
 
-    printf("\nDo you have the manual?\n(y/n) > ");
-    option = get_input_char();
+    printf("Do you have the manual?\n(y/n) ");
+    option = get_input_char("yn");
     if (option == 'y') c_info[2] = 1;
 
-    printf("\nIs it sealed?\n(y/n) > ");
-    option = get_input_char();
+    printf("Is it sealed?\n(y/n) ");
+    option = get_input_char("yn");
     if (option == 'y') c_info[3] = 1;
 
     char command[128];
@@ -557,10 +580,10 @@ void add_to_collection(sqlite3 *db, Row *game_row)
              "VALUES (%s, %d, %d, %d, %d);",
              game_id, c_info[0], c_info[1], c_info[2], c_info[3]);
 
-    int rc = sqlite3_exec(db, command, NULL, NULL, &db_err);
+    int rc = sqlite3_exec(db, command, NULL, NULL, NULL);
     if (rc) die_db("sqlite3_exec in add_to_collection", db);
 
-    printf("\nSuccessfully added the game to your collection!\n\n");
+    printf("Successfully added the game to your collection!\n\n");
 }
 
 /**
@@ -579,37 +602,21 @@ void display_collection(sqlite3 *db)
                     "FROM game_data JOIN collection "
                     "ON collection.game_id = game_data.game_id";
 
-    int rc = sqlite3_exec(db, command, get_select_result, collection, &db_err);
+    int rc = sqlite3_exec(db, command, get_select_result, collection, NULL);
     if (rc) die_db("sqlite3_exec in display_collection", db);
 
-    while (1) {
-        // TODO: Use image service to display the box art
-        printf("Would you like to see all information or just a list of titles?\n\n"
-               G_ON
-               "|---------------------------------------|\n"
-               "|"G_OFF"Choose an option:"G_ON"                      |\n"
-               "|(1) "G_OFF"Display all game information"G_ON"       |\n"
-               "|(2) "G_OFF"Display a list of titles only"G_ON"      |\n"
-               "|---------------------------------------|\n"
-               G_OFF
-               "> ");
+    printf("Would you like to see all information or just a list of titles?\n\n"
+           G_ON
+           "|---------------------------------------|\n"
+           "|"G_OFF"Choose an option:"G_ON"                      |\n"
+           "|(1) "G_OFF"Display all game information"G_ON"       |\n"
+           "|(2) "G_OFF"Display a list of titles only"G_ON"      |\n"
+           "|---------------------------------------|\n"
+           G_OFF);
 
-        char option = get_input_char();
-        if (option == '1') {
-            print_collection(collection);
-            break;
-        } else if (option == '2') {
-            print_bar(44);
-            for (size_t i = 0; i < collection->size; i++) {
-                printf(G_ON"|  Title:"G_OFF" %-35s"G_ON"|\n", table_get_field_str(collection, i, 0));
-                print_bar(44);
-            }
-            break;
-        } else {
-            printf("Bad input, try again.\n\n");
-            continue;
-        }
-    }
+    char option = get_input_char("12");
+
+    print_collection(collection, option);
     printf("\n");
 
     table_free(collection);
@@ -629,7 +636,7 @@ void delete_from_collection(sqlite3 *db, Row *game)
              "DELETE FROM collection WHERE collection_id=%s;",
              row_get_field_str(game, 11));
 
-    int rc = sqlite3_exec(db, command, NULL, NULL, &db_err);
+    int rc = sqlite3_exec(db, command, NULL, NULL, NULL);
     if (rc) die_db("delete_from_collection failed to run command", db);
 
     printf("Done!\n\n");
@@ -643,40 +650,61 @@ void delete_from_collection(sqlite3 *db, Row *game)
 void menu_add_game(sqlite3 *db)
 {
     char input_buf[128];
-    Table *t_result = table_init();
+    Table *game_data_result = table_init();
+    D_String **game_info = NULL;
 
     // Repeats based on user input
     while (1) {
-        printf("Enter title of game to add:\n> ");
+        printf("Enter title of game to add:\n");
         if (get_input_str(input_buf, sizeof(input_buf)))
             die_db("menu_add_game error getting user input", db);
 
         // TODO: Use search and filter here for multiple options
-        printf("\n\nYou entered: \"%s\". Checking if it exists in game_data...\n\n", input_buf);
+        printf("\n\nYou entered: \"%s\". Checking if it exists in game_data...\n", input_buf);
 
-        char command[128 + sizeof(input_buf)];
-        snprintf(command, sizeof(command), "SELECT * FROM game_data "
-                                           "WHERE title=\"%s\";", input_buf);
+        char command[384 + sizeof(input_buf)];
+        snprintf(command, sizeof(command),
+                 "SELECT game_data.game_id, game_data.title, game_data.release_date, "
+                        "game_data.developer, game_data.publisher, game_data.genre, "
+                        "game_data.score, collection.game_id "
+                 "FROM game_data LEFT JOIN collection "
+                 "ON game_data.game_id=collection.game_id "
+                 "WHERE game_data.title=\"%s\";", input_buf);
 
-        int rc = sqlite3_exec(db, command, get_select_result, t_result, &db_err);
+        int rc = sqlite3_exec(db, command, get_select_result, game_data_result, NULL);
         if (rc) die_db("menu_add_game failed to run command", db);
 
-        if (t_result->size == 0) {
+        if (game_data_result->size == 0) {
             printf("Looks like the database doesn't have that game!\n"
-                   "Try again?\n(y/n) > ");
+                   "Try again?\n(y/n) ");
 
-            char option = get_input_char();
-            printf("\n");
+            char option = get_input_char("yn");
             if (option != 'y') {
                 printf("Back to main menu...\n");
+                table_free(game_data_result);
                 return;
             }
+            continue;
+        }
+        game_info = table_get_field_arr(game_data_result, 0);
+
+        if (game_info[7]->size != 0) {
+            printf("Looks like you already have that game in your collection!\n"
+                   "Try again?\n(y/n) ");
+
+            char option = get_input_char("yn");
+            if (option != 'y') {
+                printf("Back to main menu...\n");
+                table_free(game_data_result);
+                return;
+            }
+            table_free(game_data_result);
+            game_data_result = table_init();
             continue;
         }
         break;
     }
 
-    D_String **game_info = table_get_field_arr(t_result, 0);
     printf("Game found! Here's the info:\n\n");
 
     print_bar(57);
@@ -692,16 +720,15 @@ void menu_add_game(sqlite3 *db)
            game_info[4]->data, game_info[5]->data, game_info[6]->data);
     print_bar(57);
 
-    printf("\nAdd to collection?\n(y/n) > ");
+    printf("\nAdd to collection?\n(y/n) ");
 
-    char option = get_input_char();
-    printf("\n");
+    char option = get_input_char("yn");
     if (option == 'y')
-        add_to_collection(db, t_result->data[0]);
+        add_to_collection(db, game_data_result->data[0]);
     else
         printf("Back to main menu...\n\n");
 
-    table_free(t_result);
+    table_free(game_data_result);
 }
 
 /**
@@ -713,7 +740,7 @@ void menu_delete_game(sqlite3 *db)
     Table *game_from_collection = table_init();
 
     while (1) {
-        printf("Enter title of game to delete:\n> ");
+        printf("Enter title of game to delete:\n");
         if (get_input_str(input_buf, sizeof(input_buf)))
             die_db("menu_delete_game error getting user input", db);
 
@@ -731,14 +758,14 @@ void menu_delete_game(sqlite3 *db)
                  "ON collection.game_id = game_data.game_id "
                  "WHERE game_data.title=\"%s\";", input_buf);
 
-        int rc = sqlite3_exec(db, command, get_select_result, game_from_collection, &db_err);
+        int rc = sqlite3_exec(db, command, get_select_result, game_from_collection, NULL);
         if (rc) die_db("menu_delete_game failed to run command", db);
 
         if (game_from_collection->size == 0) {
             printf("Looks like you don't have that game in your collection!\n"
-                   "Try again?\n(y/n) > ");
+                   "Try again?\n(y/n)");
 
-            char option = get_input_char();
+            char option = get_input_char("yn");
             printf("\n");
             if (option != 'y') {
                 printf("Back to main menu...\n");
@@ -750,12 +777,11 @@ void menu_delete_game(sqlite3 *db)
     }
 
     printf("Game found! Here's the info:\n");
-    print_collection(game_from_collection);
+    print_collection(game_from_collection, '1');
 
-    printf("Are you sure you want to delete this from your collection?\n(y/n) > ");
+    printf("Are you sure you want to delete this from your collection?\n(y/n) ");
 
-    char option = get_input_char();
-    printf("\n");
+    char option = get_input_char("yn");
     if (option == 'y')
         delete_from_collection(db, table_get_row(game_from_collection, 0));
     else

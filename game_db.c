@@ -23,9 +23,16 @@
 
 // Defines, structs -----------------------------------------------------------
 
-// Used to color parts of terminal green
+// Terminal escape sequences to color text Red, Green or Blue
+#define     R_ON     "\x1b[31m"
 #define     G_ON     "\x1b[32m"
-#define     G_OFF    "\x1b[0m"
+#define     B_ON     "\x1b[34m"
+
+
+#define     C_OFF    "\x1b[0m"
+
+
+
 
 // Strings that can grow D_ynamically
 typedef struct D_String {
@@ -123,7 +130,7 @@ int main(void)
         "███  ██ ▄██▀▀▀ ██  ██   ████▄   ▄▄▄ ▄▄▄▄▄▄ ▄▄▄  ▄▄▄▄   ▄▄▄   ▄▄▄▄ ▄▄▄▄▄\n"
         "██ ▀▄██ ██▄▄▄  ▀█████   ██  ██ ██▀██  ██  ██▀██ ██▄██ ██▀██ ███▄▄ ██▄▄\n"
         "██   ██ ▀█▄▄█▀     ██   ████▀  ██▀██  ██  ██▀██ ██▄█▀ ██▀██ ▄▄██▀ ██▄▄▄\n\n"
-        G_OFF // set terminal to normal color
+        C_OFF // set terminal to normal color
 
         "Welcome! The program lets you keep track of your Nintendo 64 game collection\n"
         "via an interactive command-line interface. The database is preloaded with\n"
@@ -144,16 +151,16 @@ int main(void)
     while (option != '5') {
         printf(G_ON
                "|---------------------------------------|\n"
-               "|               "G_OFF"Main Menu"G_ON"               |\n"
+               "|               "C_OFF"Main Menu"G_ON"               |\n"
                "|---------------------------------------|\n"
-               "|"G_OFF"Choose an option:"G_ON"                      |\n"
-               "|(1) "G_OFF"Display current collection"G_ON"         |\n"
-               "|(2) "G_OFF"Add a game to the collection"G_ON"       |\n"
-               "|(3) "G_OFF"Delete a game from your collection"G_ON" |\n"
-               "|(4) "G_OFF"Create or reset the database"G_ON"       |\n"
-               "|(5) "G_OFF"Exit program"G_ON"                       |\n"
+               "|"C_OFF"Choose an option:"G_ON"                      |\n"
+               "|"B_ON"(1) "C_OFF"Display current collection"G_ON"         |\n"
+               "|"B_ON"(2) "C_OFF"Add a game to the collection"G_ON"       |\n"
+               "|"B_ON"(3) "C_OFF"Delete a game from your collection"G_ON" |\n"
+               "|"B_ON"(4) "C_OFF"Create or reset the database"G_ON"       |\n"
+               "|"B_ON"(5) "C_OFF"Exit program"G_ON"                       |\n"
                "|---------------------------------------|\n"
-               G_OFF);
+               C_OFF);
 
         option = get_input_char("12345");
 
@@ -439,7 +446,7 @@ void print_bar(int length)
     printf(G_ON"|");
     for (int i = 0; i < length; i++)
         printf("-");
-    printf("|"G_OFF"\n");
+    printf("|"C_OFF"\n");
 }
 
 /**
@@ -468,12 +475,11 @@ void print_collection(Table *collection, const char option)
     if (option == '2') {
         print_bar(44);
         for (size_t i = 0; i < collection->size; i++) {
-            printf(G_ON"|  Title:"G_OFF" %-35s"G_ON"|\n", table_get_field_str(collection, i, 0));
+            printf(G_ON"|  Title:"C_OFF" %-35s"G_ON"|\n", table_get_field_str(collection, i, 0));
             print_bar(44);
         }
         return;
     }
-
     // Everything
     print_bar(57);
     for (size_t i = 0; i < collection->size; i++) {
@@ -481,14 +487,15 @@ void print_collection(Table *collection, const char option)
         char checkbox[4];
         get_checkbox_vals(game_info, checkbox);
         printf(G_ON
-               "| Title:"G_OFF" %-49s"G_ON"|\n"
-               "| Release Date:"G_OFF" %-42s"G_ON"|\n"
-               "| Developer:"G_OFF" %-45s"G_ON"|\n"
-               "| Publisher:"G_OFF" %-45s"G_ON"|\n"
-               "| Genre:"G_OFF" %-49s"G_ON"|\n"
-               "| Score:"G_OFF" %-49s"G_ON"|\n"
-               "| Condition:"G_OFF" cart [%c], boxed [%c], manual [%c], sealed [%c]  "G_ON"|\n"
-               G_OFF,
+               "| Title:"C_OFF" %-49s"G_ON"|\n"
+               "| Release Date:"C_OFF" %-42s"G_ON"|\n"
+               "| Developer:"C_OFF" %-45s"G_ON"|\n"
+               "| Publisher:"C_OFF" %-45s"G_ON"|\n"
+               "| Genre:"C_OFF" %-49s"G_ON"|\n"
+               "| Score:"C_OFF" %-49s"G_ON"|\n"
+               "| Condition:"C_OFF" cart "R_ON"[%c]"C_OFF", boxed "R_ON"[%c]"C_OFF
+                            ", manual "R_ON"[%c]"C_OFF", sealed "R_ON"[%c]"C_OFF"  "G_ON"|\n"
+               C_OFF,
                row_get_field_str(game_info, 0), row_get_field_str(game_info, 1),
                row_get_field_str(game_info, 2), row_get_field_str(game_info, 3),
                row_get_field_str(game_info, 4), row_get_field_str(game_info, 5),
@@ -608,11 +615,11 @@ void display_collection(sqlite3 *db)
     printf("Would you like to see all information or just a list of titles?\n\n"
            G_ON
            "|---------------------------------------|\n"
-           "|"G_OFF"Choose an option:"G_ON"                      |\n"
-           "|(1) "G_OFF"Display all game information"G_ON"       |\n"
-           "|(2) "G_OFF"Display a list of titles only"G_ON"      |\n"
+           "|"C_OFF"Choose an option:"G_ON"                      |\n"
+           "|"B_ON"(1) "C_OFF"Display all game information"G_ON"       |\n"
+           "|"B_ON"(2) "C_OFF"Display a list of titles only"G_ON"      |\n"
            "|---------------------------------------|\n"
-           G_OFF);
+           C_OFF);
 
     char option = get_input_char("12");
 
@@ -709,13 +716,13 @@ void menu_add_game(sqlite3 *db)
 
     print_bar(57);
     printf(G_ON
-           "| Title: "G_OFF"%-49s"G_ON"|\n"
-           "| Release Year: "G_OFF"%-42s"G_ON"|\n"
-           "| Developer: "G_OFF"%-45s"G_ON"|\n"
-           "| Publisher: "G_OFF"%-45s"G_ON"|\n"
-           "| Genre: "G_OFF"%-49s"G_ON"|\n"
-           "| Score: "G_OFF"%-49s"G_ON"|\n"
-           G_OFF,
+           "| Title: "C_OFF"%-49s"G_ON"|\n"
+           "| Release Year: "C_OFF"%-42s"G_ON"|\n"
+           "| Developer: "C_OFF"%-45s"G_ON"|\n"
+           "| Publisher: "C_OFF"%-45s"G_ON"|\n"
+           "| Genre: "C_OFF"%-49s"G_ON"|\n"
+           "| Score: "C_OFF"%-49s"G_ON"|\n"
+           C_OFF,
            game_info[1]->data, game_info[2]->data, game_info[3]->data,
            game_info[4]->data, game_info[5]->data, game_info[6]->data);
     print_bar(57);

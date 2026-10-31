@@ -623,7 +623,10 @@ void display_collection(sqlite3 *db)
 
     char option = get_input_char("12");
 
-    print_collection(collection, option);
+    if (collection->size == 0)
+        printf("It looks like your collection is empty!");
+    else
+        print_collection(collection, option);
     printf("\n");
 
     table_free(collection);

@@ -31,7 +31,7 @@
 
 // Defines, structs -----------------------------------------------------------
 
-// Terminal escape sequences to color text Red, Green or Blue
+// Terminal escape sequences to color text Red, Green or Blue, or turn off
 #define     R_ON     "\x1b[31m"
 #define     G_ON     "\x1b[32m"
 #define     B_ON     "\x1b[34m"
@@ -175,8 +175,6 @@ int main(void)
     //printf("Response: \n%s\n\n", test->data);
 
     // TEST image service
-    // viu ../microservices/test_images/save_green_planet.jpg
-    //int test = upload_img_to_service("127.0.0.1:5002/api/images/upload", "./test_images/save_green_planet.jpg");
     //D_String *test = get_img_by_id("386");
     //viu_display_image(test);
     //d_str_free(test);
@@ -505,16 +503,16 @@ void print_bar(int length)
 
 /**
  * Helper function to get checkbox values as array of chars to print. Stored
- * in indexes 6, 7, 8, 9 of row.
+ * in indexes 8, 9, 10, 11 of row.
  */
 void get_checkbox_vals(Row *game_info, char *checkbox)
 {
-    for (size_t i = 6; i < 10; i++) {
+    for (size_t i = 8; i < 12; i++) {
         char *val = row_get_field_str(game_info, i);
         if (val[0] == '1')
-            checkbox[i-6] = 'X';
+            checkbox[i-8] = 'X';
         else
-            checkbox[i-6] = ' ';
+            checkbox[i-8] = ' ';
     }
 }
 
@@ -529,7 +527,7 @@ void print_game_table(Table *game_table, const char option)
     if (option == '2') {
         print_bar(44);
         for (size_t i = 0; i < game_table->size; i++) {
-            printf(G_ON"|  Title:"C_OFF" %-35s"G_ON"|\n", table_get_field_str(game_table, i, 0));
+            printf(G_ON"|  Title:"C_OFF" %-35s"G_ON"|\n", table_get_field_str(game_table, i, 2));
             print_bar(44);
         }
         return;
@@ -546,9 +544,9 @@ void print_game_table(Table *game_table, const char option)
                "| Genre: "C_OFF"%-49s"G_ON"|\n"
                "| Score: "C_OFF"%-49s"G_ON"|\n"
                C_OFF,
-               row_get_field_str(game_info, 0), row_get_field_str(game_info, 1),
                row_get_field_str(game_info, 2), row_get_field_str(game_info, 3),
-               row_get_field_str(game_info, 4), row_get_field_str(game_info, 5));
+               row_get_field_str(game_info, 4), row_get_field_str(game_info, 5),
+               row_get_field_str(game_info, 6), row_get_field_str(game_info, 7));
         print_bar(57);
         return;
     }
@@ -558,6 +556,9 @@ void print_game_table(Table *game_table, const char option)
         Row *game_info = table_get_row(game_table, i);
         char checkbox[4];
         get_checkbox_vals(game_info, checkbox);
+
+        // Print the boxart to the terminal using viu
+        //D_String *img_blob = get_img_by_id(row_get_field_str(game_info))
         printf(G_ON
                "| Title:"C_OFF" %-49s"G_ON"|\n"
                "| Release Date:"C_OFF" %-42s"G_ON"|\n"
@@ -568,9 +569,9 @@ void print_game_table(Table *game_table, const char option)
                "| Condition:"C_OFF" cart "R_ON"[%c]"C_OFF", boxed "R_ON"[%c]"C_OFF
                             ", manual "R_ON"[%c]"C_OFF", sealed "R_ON"[%c]"C_OFF"  "G_ON"|\n"
                C_OFF,
-               row_get_field_str(game_info, 0), row_get_field_str(game_info, 1),
                row_get_field_str(game_info, 2), row_get_field_str(game_info, 3),
                row_get_field_str(game_info, 4), row_get_field_str(game_info, 5),
+               row_get_field_str(game_info, 6), row_get_field_str(game_info, 7),
                checkbox[0], checkbox[1], checkbox[2], checkbox[3]);
         print_bar(57);
     }
@@ -587,6 +588,27 @@ Table *select_to_table(sqlite3 *db, const char* command)
     if (rc) die_db("sqlite3_exec in select_to_table", db);
 
     return t;
+}
+
+/**
+ * Loads game info as the JOIN of game_data and collection tables to
+ * memory. Searches by title.
+ */
+Table *game_to_table(sqlite3 *db, const char *title)
+{
+    char command[512];
+    snprintf(command, sizeof(command),
+             "SELECT collection.game_id, collection.collection_id, "
+                    "game_data.title, game_data.release_date, "
+                    "game_data.developer, game_data.publisher, "
+                    "game_data.genre, game_data.score, "
+                    "collection.cart, collection.boxed, "
+                    "collection.manual, collection.sealed "
+             "FROM game_data JOIN collection "
+             "ON collection.game_id = game_data.game_id "
+             "WHERE game_data.title=\"%s\";", title);
+
+     return select_to_table(db, command);
 }
 
 // sqlite3 callback functions -------------------------------------------------
@@ -658,9 +680,9 @@ void reset_database(sqlite3 *db)
  */
 void add_to_collection(sqlite3 *db, Row *game_row)
 {
-    char *game_id = row_get_field_str(game_row, 7);
+    char *game_id = row_get_field_str(game_row, 0);
     printf("Adding game: \"%s\" (ID: %s)\n\nEnter collection details:\n\n",
-           row_get_field_str(game_row, 0), game_id);
+           row_get_field_str(game_row, 2), game_id);
 
     int c_info[4] = {0, 0, 0, 0};
 
@@ -697,7 +719,8 @@ void add_to_collection(sqlite3 *db, Row *game_row)
  */
 void display_collection(sqlite3 *db)
 {
-    char *command = "SELECT game_data.title, game_data.release_date, "
+    char *command = "SELECT game_data.game_id, collection.collection_id,"
+                           "game_data.title, game_data.release_date, "
                            "game_data.developer, game_data.publisher, "
                            "game_data.genre, game_data.score, "
                            "collection.cart, collection.boxed, "
@@ -733,16 +756,16 @@ void display_collection(sqlite3 *db)
  */
 void update_from_collection(sqlite3 *db, Row *game)
 {
-    char *collection_id = row_get_field_str(game, 11);
+    char *collection_id = row_get_field_str(game, 1);
 
     printf("Updating game \"%s\" (ID: %s)...\n",
-           row_get_field_str(game, 0), row_get_field_str(game, 10));
+           row_get_field_str(game, 2), row_get_field_str(game, 0));
 
     int c_info[4] = {
-        row_get_field_str(game, 6)[0] - 48,
-        row_get_field_str(game, 7)[0] - 48,
         row_get_field_str(game, 8)[0] - 48,
-        row_get_field_str(game, 9)[0] - 48
+        row_get_field_str(game, 9)[0] - 48,
+        row_get_field_str(game, 10)[0] - 48,
+        row_get_field_str(game, 11)[0] - 48
     };
 
     char *y = "Yes "R_ON"[X]"C_OFF;
@@ -798,12 +821,12 @@ void update_from_collection(sqlite3 *db, Row *game)
 void delete_from_collection(sqlite3 *db, Row *game)
 {
     printf("Deleting game \"%s\" (ID: %s)...\n",
-           row_get_field_str(game, 0), row_get_field_str(game, 10));
+           row_get_field_str(game, 2), row_get_field_str(game, 0));
 
     char command[128];
     snprintf(command, sizeof(command),
              "DELETE FROM collection WHERE collection_id=%s;",
-             row_get_field_str(game, 11));
+             row_get_field_str(game, 1));
 
     int rc = sqlite3_exec(db, command, NULL, NULL, NULL);
     if (rc) die_db("delete_from_collection failed to run command", db);
@@ -820,7 +843,6 @@ void menu_add_game(sqlite3 *db)
 {
     char input_buf[128];
     Table *game_data_result = NULL;
-    D_String **game_info = NULL;
 
     // Repeats based on user input
     while (1) {
@@ -833,9 +855,10 @@ void menu_add_game(sqlite3 *db)
 
         char command[384 + sizeof(input_buf)];
         snprintf(command, sizeof(command),
-                 "SELECT game_data.title, game_data.release_date, game_data.developer, "
-                        "game_data.publisher, game_data.genre, game_data.score, "
-                        "collection.game_id, game_data.game_id "
+                 "SELECT game_data.game_id, collection.game_id, "
+                        "game_data.title, game_data.release_date, "
+                        "game_data.developer, game_data.publisher, "
+                        "game_data.genre, game_data.score "
                  "FROM game_data LEFT JOIN collection "
                  "ON game_data.game_id=collection.game_id "
                  "WHERE game_data.title=\"%s\";", input_buf);
@@ -856,8 +879,8 @@ void menu_add_game(sqlite3 *db)
         }
 
         // Found a game, checking if collection ID is null (not in collection)
-        game_info = table_get_field_arr(game_data_result, 0);
-        if (game_info[6]->size != 0) {
+        D_String *collection_id = table_get_field(game_data_result, 0, 1);
+        if (collection_id->size != 0) {
             table_free(game_data_result);
             printf("Looks like you already have that game in your collection!\n"
                    "Try again?\n(y/n) ");
@@ -901,19 +924,7 @@ void menu_update_game(sqlite3 *db)
 
         printf("\nYou entered: \"%s\". Checking if exists in collection...\n\n", input_buf);
 
-        char command[512];
-        snprintf(command, sizeof(command),
-                 "SELECT game_data.title, game_data.release_date, "
-                        "game_data.developer, game_data.publisher, "
-                        "game_data.genre, game_data.score, "
-                        "collection.cart, collection.boxed, "
-                        "collection.manual, collection.sealed, "
-                        "collection.game_id, collection.collection_id "
-                 "FROM game_data JOIN collection "
-                 "ON collection.game_id = game_data.game_id "
-                 "WHERE game_data.title=\"%s\";", input_buf);
-
-        game_from_collection = select_to_table(db, command);
+        game_from_collection = game_to_table(db, input_buf);
 
         if (game_from_collection->size == 0) {
             table_free(game_from_collection);
@@ -959,19 +970,7 @@ void menu_delete_game(sqlite3 *db)
 
         printf("\nYou entered: \"%s\". Checking if exists in collection...\n\n", input_buf);
 
-        char command[512];
-        snprintf(command, sizeof(command),
-                 "SELECT game_data.title, game_data.release_date, "
-                        "game_data.developer, game_data.publisher, "
-                        "game_data.genre, game_data.score, "
-                        "collection.cart, collection.boxed, "
-                        "collection.manual, collection.sealed, "
-                        "collection.game_id, collection.collection_id "
-                 "FROM game_data JOIN collection "
-                 "ON collection.game_id = game_data.game_id "
-                 "WHERE game_data.title=\"%s\";", input_buf);
-
-        game_from_collection = select_to_table(db, command);
+        game_from_collection = game_to_table(db, input_buf);
 
         if (game_from_collection->size == 0) {
             table_free(game_from_collection);

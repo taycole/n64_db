@@ -10,7 +10,15 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include <unistd.h>
+
 #include <sqlite3.h>
+#include <curl/curl.h>
+
+#include "cJSON.h"
 
 // reference for sqlite wrapper function --------------------------------------
 // int sqlite3_exec(
@@ -28,10 +36,7 @@
 #define     G_ON     "\x1b[32m"
 #define     B_ON     "\x1b[34m"
 
-
 #define     C_OFF    "\x1b[0m"
-
-
 
 
 // Strings that can grow D_ynamically
@@ -62,6 +67,7 @@ D_String *d_str_init(const char *s);
 void d_str_free(D_String *str_arr);
 void d_str_resize(D_String *str_arr, size_t new_capacity);
 void d_str_append(D_String *str_arr, const char *s);
+void d_str_prepend(const char *s, D_String *str_arr);
 
 Row *row_init(void);
 void row_free(Row *r);
@@ -88,20 +94,35 @@ int get_input_str(char *input_buf, int buf_size);
 int row_find_max_len(Row *r);
 void print_bar(int length);
 void get_checkbox_vals(Row *game_info, char *checkbox);
-void print_collection(Table *collection, const char option);
+void print_game_table(Table *game_table, const char option);
+Table *select_to_table(sqlite3 *db, const char* command);
 
 // sqlite3 callback functions
 int get_select_result(void *table, int col_count, char **strings_obtained, char **col_names);
+int get_select_json_arr(void *json_arr, int col_count, char **strings_obtained, char **col_names);
 
 // Database CRUD actions
 void reset_database(sqlite3 *db);
 void add_to_collection(sqlite3 *db, Row *game_row);
 void display_collection(sqlite3 *db);
+void update_from_collection(sqlite3 *db, Row *game);
 void delete_from_collection(sqlite3 *db, Row *game);
 
 // Menus
 void menu_add_game(sqlite3 *db);
+void menu_update_game(sqlite3 *db);
 void menu_delete_game(sqlite3 *db);
+
+// Libcurl / JSON things to interact with microservices
+void collection_to_json_arr(sqlite3 *db, D_String *json_arr);
+void game_data_to_json_arr(sqlite3 *db, D_String *json_arr);
+size_t write_cb(char *contents, size_t size, size_t nmemb, void *userp);
+D_String *call_filter_microservice(const char *url, D_String *json);
+D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *field, const char *value, const char *op);
+int upload_img_to_service(const char *url, const char *img_file);
+int upload_all_images(sqlite3 *db);
+D_String *get_img_by_id(const char *game_id);
+int viu_display_image(D_String *img_blob);
 
 
 int main(void)
@@ -147,8 +168,21 @@ int main(void)
     rc = sqlite3_open("./n64_database.db", &db);
     if (rc) die_db("Couldn't open database", db);
 
+    //TEST Search/filter
+    //D_String *json = get_filter_json(db, "collection", "title", "Super", "in");
+    //printf("Sent: \n%s\n\n", json->data);
+    //D_String *test = call_filter_microservice("127.0.0.1:5003/api/filter", json);
+    //printf("Response: \n%s\n\n", test->data);
+
+    // TEST image service
+    // viu ../microservices/test_images/save_green_planet.jpg
+    //int test = upload_img_to_service("127.0.0.1:5002/api/images/upload", "./test_images/save_green_planet.jpg");
+    //D_String *test = get_img_by_id("386");
+    //viu_display_image(test);
+    //d_str_free(test);
+
     // Main Menu
-    while (option != '5') {
+    while (option != '6') {
         printf(G_ON
                "|---------------------------------------|\n"
                "|               "C_OFF"Main Menu"G_ON"               |\n"
@@ -156,13 +190,14 @@ int main(void)
                "|"C_OFF"Choose an option:"G_ON"                      |\n"
                "|"B_ON"(1) "C_OFF"Display current collection"G_ON"         |\n"
                "|"B_ON"(2) "C_OFF"Add a game to the collection"G_ON"       |\n"
-               "|"B_ON"(3) "C_OFF"Delete a game from your collection"G_ON" |\n"
-               "|"B_ON"(4) "C_OFF"Create or reset the database"G_ON"       |\n"
-               "|"B_ON"(5) "C_OFF"Exit program"G_ON"                       |\n"
+               "|"B_ON"(3) "C_OFF"Update a game in the collection"G_ON"    |\n"
+               "|"B_ON"(4) "C_OFF"Delete a game from your collection"G_ON" |\n"
+               "|"B_ON"(5) "C_OFF"Create or reset the database"G_ON"       |\n"
+               "|"B_ON"(6) "C_OFF"Exit program"G_ON"                       |\n"
                "|---------------------------------------|\n"
                C_OFF);
 
-        option = get_input_char("12345");
+        option = get_input_char("123456");
 
         switch(option) {
         case '1':
@@ -172,12 +207,15 @@ int main(void)
             menu_add_game(db);
             break;
         case '3':
-            menu_delete_game(db);
+            menu_update_game(db);
             break;
         case '4':
-            reset_database(db);
+            menu_delete_game(db);
             break;
         case '5':
+            reset_database(db);
+            break;
+        case '6':
             printf("Bye!!\n");
             break;
         default:
@@ -255,6 +293,22 @@ void d_str_append(D_String *str_arr, const char *s)
     str_arr->size += s_len;
 }
 
+/**
+ * Prepends a string to the beginning of the array
+ */
+void d_str_prepend(const char *s, D_String *str_arr)
+{
+    int s_len = strlen(s);
+
+    if (str_arr->size + s_len >= str_arr->capacity)
+        d_str_resize(str_arr, (str_arr->size + s_len) * 2);
+
+    memmove(&str_arr->data[s_len], str_arr->data, str_arr->size + 1);
+
+    memcpy(str_arr->data, s, s_len);
+    str_arr->size += s_len;
+}
+
 Row *row_init(void)
 {
     Row *r = malloc(sizeof(Row));
@@ -289,17 +343,17 @@ void row_append_field(Row *r, D_String *field)
     r->data[r->size++] = field;
 }
 
-D_String **row_get_field_arr(Row *r)
+inline D_String **row_get_field_arr(Row *r)
 {
     return r->data;
 }
 
-D_String *row_get_field(Row *r, size_t x)
+inline D_String *row_get_field(Row *r, size_t x)
 {
     return r->data[x];
 }
 
-char *row_get_field_str(Row *r, size_t x)
+inline char *row_get_field_str(Row *r, size_t x)
 {
     return r->data[x]->data;
 }
@@ -338,22 +392,22 @@ void table_append_row(Table *t, Row *r)
     t->data[t->size++] = r;
 }
 
-Row *table_get_row(Table *t, size_t x)
+inline Row *table_get_row(Table *t, size_t x)
 {
     return t->data[x];
 }
 
-D_String **table_get_field_arr(Table *t, size_t x)
+inline D_String **table_get_field_arr(Table *t, size_t x)
 {
     return t->data[x]->data;
 }
 
-D_String *table_get_field(Table *t, size_t x, size_t y)
+inline D_String *table_get_field(Table *t, size_t x, size_t y)
 {
     return t->data[x]->data[y];
 }
 
-char *table_get_field_str(Table *t, size_t x, size_t y)
+inline char *table_get_field_str(Table *t, size_t x, size_t y)
 {
     return t->data[x]->data[y]->data;
 }
@@ -469,21 +523,39 @@ void get_checkbox_vals(Row *game_info, char *checkbox)
  * it all or just a list of titles.
  * TODO: Use image service to display the box art.
  */
-void print_collection(Table *collection, const char option)
+void print_game_table(Table *game_table, const char option)
 {
     // Titles only
     if (option == '2') {
         print_bar(44);
-        for (size_t i = 0; i < collection->size; i++) {
-            printf(G_ON"|  Title:"C_OFF" %-35s"G_ON"|\n", table_get_field_str(collection, i, 0));
+        for (size_t i = 0; i < game_table->size; i++) {
+            printf(G_ON"|  Title:"C_OFF" %-35s"G_ON"|\n", table_get_field_str(game_table, i, 0));
             print_bar(44);
         }
         return;
     }
-    // Everything
+    // Game info only, for games not in collection
+    if (option == '3') {
+        Row *game_info = table_get_row(game_table, 0);
+        print_bar(57);
+        printf(G_ON
+               "| Title: "C_OFF"%-49s"G_ON"|\n"
+               "| Release Year: "C_OFF"%-42s"G_ON"|\n"
+               "| Developer: "C_OFF"%-45s"G_ON"|\n"
+               "| Publisher: "C_OFF"%-45s"G_ON"|\n"
+               "| Genre: "C_OFF"%-49s"G_ON"|\n"
+               "| Score: "C_OFF"%-49s"G_ON"|\n"
+               C_OFF,
+               row_get_field_str(game_info, 0), row_get_field_str(game_info, 1),
+               row_get_field_str(game_info, 2), row_get_field_str(game_info, 3),
+               row_get_field_str(game_info, 4), row_get_field_str(game_info, 5));
+        print_bar(57);
+        return;
+    }
+    // Everything for a collection item
     print_bar(57);
-    for (size_t i = 0; i < collection->size; i++) {
-        Row *game_info = table_get_row(collection, i);
+    for (size_t i = 0; i < game_table->size; i++) {
+        Row *game_info = table_get_row(game_table, i);
         char checkbox[4];
         get_checkbox_vals(game_info, checkbox);
         printf(G_ON
@@ -502,6 +574,19 @@ void print_collection(Table *collection, const char option)
                checkbox[0], checkbox[1], checkbox[2], checkbox[3]);
         print_bar(57);
     }
+}
+
+/**
+ * Helper function to load SQLite command result to a table
+ */
+Table *select_to_table(sqlite3 *db, const char* command)
+{
+    Table *t = table_init();
+
+    int rc = sqlite3_exec(db, command, get_select_result, t, NULL);
+    if (rc) die_db("sqlite3_exec in select_to_table", db);
+
+    return t;
 }
 
 // sqlite3 callback functions -------------------------------------------------
@@ -527,6 +612,17 @@ int get_select_result(void *table, int col_count, char **strings_obtained, char 
     return 0;
 }
 
+/**
+ * Callback to load result of SQL query as a JSON array
+ */
+int get_select_json_arr(void *d_str_arr, int col_count, char **strings_obtained, char **col_names)
+{
+    D_String *json_arr = (D_String *)d_str_arr;
+    d_str_append(json_arr, strings_obtained[0]);
+
+    return 0;
+}
+
 
 // Database CRUD functionality ------------------------------------------------
 
@@ -549,6 +645,9 @@ void reset_database(sqlite3 *db)
 
         d_str_free(command);
         printf("Database reset!!\n\n");
+        // Upload all image files to microservice
+        //int rc = upload_all_images(db);
+        //if (rc) die_db("Failed to upload images in reset_database", db);
     } else {
         printf("Backtracking, no reset\n\n");
     }
@@ -559,9 +658,9 @@ void reset_database(sqlite3 *db)
  */
 void add_to_collection(sqlite3 *db, Row *game_row)
 {
-    char *game_id = row_get_field_str(game_row, 0);
+    char *game_id = row_get_field_str(game_row, 7);
     printf("Adding game: \"%s\" (ID: %s)\n\nEnter collection details:\n\n",
-           game_row->data[1]->data, game_id);
+           row_get_field_str(game_row, 0), game_id);
 
     int c_info[4] = {0, 0, 0, 0};
 
@@ -598,9 +697,6 @@ void add_to_collection(sqlite3 *db, Row *game_row)
  */
 void display_collection(sqlite3 *db)
 {
-    // load all the data
-    Table *collection = table_init();
-
     char *command = "SELECT game_data.title, game_data.release_date, "
                            "game_data.developer, game_data.publisher, "
                            "game_data.genre, game_data.score, "
@@ -609,8 +705,7 @@ void display_collection(sqlite3 *db)
                     "FROM game_data JOIN collection "
                     "ON collection.game_id = game_data.game_id";
 
-    int rc = sqlite3_exec(db, command, get_select_result, collection, NULL);
-    if (rc) die_db("sqlite3_exec in display_collection", db);
+    Table *collection = select_to_table(db, command);
 
     printf("Would you like to see all information or just a list of titles?\n\n"
            G_ON
@@ -626,11 +721,75 @@ void display_collection(sqlite3 *db)
     if (collection->size == 0)
         printf("It looks like your collection is empty!");
     else
-        print_collection(collection, option);
+        print_game_table(collection, option);
     printf("\n");
 
     table_free(collection);
     printf("Back to main menu...\n\n");
+}
+
+/**
+ * Update: Change the collection details for a game in your collection
+ */
+void update_from_collection(sqlite3 *db, Row *game)
+{
+    char *collection_id = row_get_field_str(game, 11);
+
+    printf("Updating game \"%s\" (ID: %s)...\n",
+           row_get_field_str(game, 0), row_get_field_str(game, 10));
+
+    int c_info[4] = {
+        row_get_field_str(game, 6)[0] - 48,
+        row_get_field_str(game, 7)[0] - 48,
+        row_get_field_str(game, 8)[0] - 48,
+        row_get_field_str(game, 9)[0] - 48
+    };
+
+    char *y = "Yes "R_ON"[X]"C_OFF;
+    char *n = "No "R_ON"[ ]"C_OFF;
+    char *haves[4];
+    for (int i = 0; i < 4; i++)
+        haves[i] = (c_info[i] == 1) ? y : n;
+
+    printf("Do you have the cart? (Currently: %s)\n(y/n) ", haves[0]);
+    char option = get_input_char("yn");
+    if (option == 'y')
+        c_info[0] = 1;
+    else
+        c_info[0] = 0;
+
+    printf("Is it in the box? (Currently: %s)\n(y/n) ", haves[1]);
+    option = get_input_char("yn");
+    if (option == 'y')
+        c_info[1] = 1;
+    else
+        c_info[1] = 0;
+
+    printf("Do you have the manual? (Currently: %s)\n(y/n) ", haves[2]);
+    option = get_input_char("yn");
+    if (option == 'y')
+        c_info[2] = 1;
+    else
+        c_info[2] = 0;
+
+    printf("Is it sealed? (Currently: %s)\n(y/n) ", haves[3]);
+    option = get_input_char("yn");
+    if (option == 'y')
+        c_info[3] = 1;
+    else
+        c_info[3] = 0;
+
+    char command[128];
+    snprintf(command, sizeof(command),
+             "UPDATE collection "
+             "SET cart=%d, boxed=%d, manual=%d, sealed=%d "
+             "WHERE collection_id=%s;",
+             c_info[0], c_info[1], c_info[2], c_info[3], collection_id);
+
+    int rc = sqlite3_exec(db, command, NULL, NULL, NULL);
+    if (rc) die_db("sqlite3_exec in update_from_collection", db);
+
+    printf("Successfully updated the game to your collection!\n\n");
 }
 
 /**
@@ -660,7 +819,7 @@ void delete_from_collection(sqlite3 *db, Row *game)
 void menu_add_game(sqlite3 *db)
 {
     char input_buf[128];
-    Table *game_data_result = table_init();
+    Table *game_data_result = NULL;
     D_String **game_info = NULL;
 
     // Repeats based on user input
@@ -674,71 +833,115 @@ void menu_add_game(sqlite3 *db)
 
         char command[384 + sizeof(input_buf)];
         snprintf(command, sizeof(command),
-                 "SELECT game_data.game_id, game_data.title, game_data.release_date, "
-                        "game_data.developer, game_data.publisher, game_data.genre, "
-                        "game_data.score, collection.game_id "
+                 "SELECT game_data.title, game_data.release_date, game_data.developer, "
+                        "game_data.publisher, game_data.genre, game_data.score, "
+                        "collection.game_id, game_data.game_id "
                  "FROM game_data LEFT JOIN collection "
                  "ON game_data.game_id=collection.game_id "
                  "WHERE game_data.title=\"%s\";", input_buf);
 
-        int rc = sqlite3_exec(db, command, get_select_result, game_data_result, NULL);
-        if (rc) die_db("menu_add_game failed to run command", db);
+        game_data_result = select_to_table(db, command);
 
         if (game_data_result->size == 0) {
+            table_free(game_data_result);
             printf("Looks like the database doesn't have that game!\n"
                    "Try again?\n(y/n) ");
 
             char option = get_input_char("yn");
             if (option != 'y') {
                 printf("Back to main menu...\n");
-                table_free(game_data_result);
                 return;
             }
             continue;
         }
-        game_info = table_get_field_arr(game_data_result, 0);
 
-        if (game_info[7]->size != 0) {
+        // Found a game, checking if collection ID is null (not in collection)
+        game_info = table_get_field_arr(game_data_result, 0);
+        if (game_info[6]->size != 0) {
+            table_free(game_data_result);
             printf("Looks like you already have that game in your collection!\n"
                    "Try again?\n(y/n) ");
 
             char option = get_input_char("yn");
             if (option != 'y') {
                 printf("Back to main menu...\n");
-                table_free(game_data_result);
                 return;
             }
-            table_free(game_data_result);
-            game_data_result = table_init();
             continue;
         }
         break;
     }
-
     printf("Game found! Here's the info:\n\n");
 
-    print_bar(57);
-    printf(G_ON
-           "| Title: "C_OFF"%-49s"G_ON"|\n"
-           "| Release Year: "C_OFF"%-42s"G_ON"|\n"
-           "| Developer: "C_OFF"%-45s"G_ON"|\n"
-           "| Publisher: "C_OFF"%-45s"G_ON"|\n"
-           "| Genre: "C_OFF"%-49s"G_ON"|\n"
-           "| Score: "C_OFF"%-49s"G_ON"|\n"
-           C_OFF,
-           game_info[1]->data, game_info[2]->data, game_info[3]->data,
-           game_info[4]->data, game_info[5]->data, game_info[6]->data);
-    print_bar(57);
+    print_game_table(game_data_result, '3');
 
     printf("\nAdd to collection?\n(y/n) ");
 
     char option = get_input_char("yn");
     if (option == 'y')
-        add_to_collection(db, game_data_result->data[0]);
+        add_to_collection(db, table_get_row(game_data_result, 0));
     else
         printf("Back to main menu...\n\n");
 
     table_free(game_data_result);
+}
+
+/**
+ * Sub-menu to update the collection details in the collection
+ */
+void menu_update_game(sqlite3 *db)
+{
+    char input_buf[128];
+    Table *game_from_collection = NULL;
+
+    while (1) {
+        printf("Enter title of game to update:\n");
+        if (get_input_str(input_buf, sizeof(input_buf)))
+            die_db("menu_update_game error getting user input", db);
+
+        printf("\nYou entered: \"%s\". Checking if exists in collection...\n\n", input_buf);
+
+        char command[512];
+        snprintf(command, sizeof(command),
+                 "SELECT game_data.title, game_data.release_date, "
+                        "game_data.developer, game_data.publisher, "
+                        "game_data.genre, game_data.score, "
+                        "collection.cart, collection.boxed, "
+                        "collection.manual, collection.sealed, "
+                        "collection.game_id, collection.collection_id "
+                 "FROM game_data JOIN collection "
+                 "ON collection.game_id = game_data.game_id "
+                 "WHERE game_data.title=\"%s\";", input_buf);
+
+        game_from_collection = select_to_table(db, command);
+
+        if (game_from_collection->size == 0) {
+            table_free(game_from_collection);
+            printf("Looks like you don't have that game in your collection!\n"
+                   "Try again?\n(y/n) ");
+
+            char option = get_input_char("yn");
+            if (option != 'y') {
+                printf("Back to main menu...\n");
+                return;
+            }
+            continue;
+        }
+        break;
+    }
+
+    printf("Game found! Here's the info:\n");
+    print_game_table(game_from_collection, '1');
+
+    printf("Are you sure you want to update this game in your collection?\n(y/n) ");
+
+    char option = get_input_char("yn");
+    if (option == 'y')
+        update_from_collection(db, table_get_row(game_from_collection, 0));
+    else
+        printf("Back to main menu...\n\n");
+
+    table_free(game_from_collection);
 }
 
 /**
@@ -747,7 +950,7 @@ void menu_add_game(sqlite3 *db)
 void menu_delete_game(sqlite3 *db)
 {
     char input_buf[128];
-    Table *game_from_collection = table_init();
+    Table *game_from_collection = NULL;
 
     while (1) {
         printf("Enter title of game to delete:\n");
@@ -768,10 +971,10 @@ void menu_delete_game(sqlite3 *db)
                  "ON collection.game_id = game_data.game_id "
                  "WHERE game_data.title=\"%s\";", input_buf);
 
-        int rc = sqlite3_exec(db, command, get_select_result, game_from_collection, NULL);
-        if (rc) die_db("menu_delete_game failed to run command", db);
+        game_from_collection = select_to_table(db, command);
 
         if (game_from_collection->size == 0) {
+            table_free(game_from_collection);
             printf("Looks like you don't have that game in your collection!\n"
                    "Try again?\n(y/n)");
 
@@ -787,7 +990,7 @@ void menu_delete_game(sqlite3 *db)
     }
 
     printf("Game found! Here's the info:\n");
-    print_collection(game_from_collection, '1');
+    print_game_table(game_from_collection, '1');
 
     printf("Are you sure you want to delete this from your collection?\n(y/n) ");
 
@@ -798,4 +1001,300 @@ void menu_delete_game(sqlite3 *db)
         printf("Back to main menu...\n\n");
 
     table_free(game_from_collection);
+}
+
+
+// Libcurl / JSON functions to interact with microservices --------------------
+
+// Filter service -------------------------------------------------------------
+
+/**
+ * Appends all the game collection info to a string as a JSON array.
+ */
+void collection_to_json_arr(sqlite3 *db, D_String *json_arr)
+{
+    char *command =
+        "SELECT json_group_array( "
+                    "json_object( "
+                    "'game_id', game_data.game_id,"
+                    "'title', game_data.title,"
+                    "'release_date', game_data.release_date,"
+                    "'developer', game_data.developer,"
+                    "'publisher', game_data.publisher,"
+                    "'genre', game_data.genre,"
+                    "'score', game_data.score,"
+                    "'collection_id', collection.collection_id,"
+                    "'cart', collection.cart,"
+                    "'boxed', collection.boxed,"
+                    "'manual', collection.manual,"
+                    "'sealed', collection.sealed"
+                    ")"
+                ")"
+        "FROM game_data JOIN collection "
+        "ON game_data.game_id=collection.game_id;";
+
+    int rc = sqlite3_exec(db, command, get_select_json_arr, json_arr, NULL);
+    if (rc) die_db("sqlite3_exec in collection_to_json_arr", db);
+}
+
+/**
+ * Appends all the game data info to a string as a JSON array.
+ */
+void game_data_to_json_arr(sqlite3 *db, D_String *json_arr)
+{
+    char *command =
+        "SELECT json_group_array( "
+                    "json_object( "
+                    "'game_id', game_data.game_id,"
+                    "'title', game_data.title,"
+                    "'release_date', game_data.release_date,"
+                    "'developer', game_data.developer,"
+                    "'publisher', game_data.publisher,"
+                    "'genre', game_data.genre,"
+                    "'score', game_data.score"
+                    ")"
+                ")"
+        "FROM game_data;";
+
+    int rc = sqlite3_exec(db, command, get_select_json_arr, json_arr, NULL);
+    if (rc) die_db("sqlite3_exec in collection_to_json_arr", db);
+}
+
+/**
+ * Callback function to load curl data into a chunk of memory.
+ *
+ * learned from: https://curl.se/libcurl/c/getinmemory.html
+ */
+size_t write_cb(char *contents, size_t size, size_t nmemb, void *userp)
+{
+    size_t realsize = size * nmemb;
+    D_String *mem = (D_String *)userp;
+
+    char *ptr = realloc(mem->data, mem->size + realsize + 1);
+    if (!ptr) return 0;
+
+    mem->data = ptr;
+    memcpy(&mem->data[mem->size], contents, realsize);
+    mem->size += realsize;
+    mem->data[mem->size] = 0;
+
+    return realsize;
+}
+
+/**
+ * Calls the filter microservice via libcurl and gets the JSON response.
+ */
+D_String *call_filter_microservice(const char *url, D_String *json)
+{
+    D_String *ret_json = NULL; // Replace
+    D_String chunk;
+    chunk.data = malloc(1);
+    chunk.size = 0;
+
+    CURLcode result = curl_global_init(CURL_GLOBAL_ALL);
+    if (result != CURLE_OK) return NULL;
+
+    CURL *curl = curl_easy_init();
+    if (curl) {
+        CURLcode res;
+
+        // specify URL
+        curl_easy_setopt(curl, CURLOPT_URL, url);
+
+        // specify POST data
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, json->data);
+
+        // Set content type
+        struct curl_slist *headers = NULL;
+        headers = curl_slist_append(headers, "Content-Type: application/json");
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
+        // Send data to callback function
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
+
+        // Pass chunk to callback
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&chunk);
+
+        // Set user-agent field
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
+
+        // Get the data
+        res = curl_easy_perform(curl);
+        if (res != CURLE_OK) {
+            fprintf(stderr, "Error: %s\n", curl_easy_strerror(res));
+            return NULL;
+        } else {
+            ret_json = d_str_init(chunk.data);
+        }
+        curl_easy_cleanup(curl);
+    }
+    curl_global_cleanup();
+    free(chunk.data);
+    return ret_json;
+}
+
+/**
+ * Filters table field by keyword using the given operation. Creates JSON to
+ * send to microservice
+ */
+D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *field, const char *value, const char *op)
+{
+    char buf[128];
+    snprintf(buf, sizeof(buf),
+             "{\"condition\": { \"field\": \"%s\", \"operation\": \"%s\", "
+                               "\"value\": \"%s\" }, "
+             "\"records\": ", field, op, value);
+
+    D_String *json = d_str_init(buf);
+
+    if (!strncmp(table_name, "collection", strlen(table_name)))
+        collection_to_json_arr(db, json);
+    else if (!strncmp(table_name, "game_data", strlen(table_name)))
+        game_data_to_json_arr(db, json);
+    else
+        die_db("error with table_name in get-filter_json", db);
+
+    d_str_append(json, "}");
+    return json;
+}
+
+// Image microservice ---------------------------------------------------------
+
+/**
+ * Calls the image microservice via libcurl and uploads the image blob.
+ * Adapted from output of --libcurl flag to curl command.
+ *
+ * Similar to command: curl -F "file=@{filepath}" URL
+ */
+int upload_img_to_service(const char *url, const char *img_file)
+{
+  CURLcode ret;
+  CURL *hnd;
+  curl_mime *mime1;
+  curl_mimepart *part1;
+
+  mime1 = NULL;
+
+  hnd = curl_easy_init();
+  curl_easy_setopt(hnd, CURLOPT_BUFFERSIZE, 102400L);
+  curl_easy_setopt(hnd, CURLOPT_URL, url);
+  curl_easy_setopt(hnd, CURLOPT_NOPROGRESS, 1L);
+  mime1 = curl_mime_init(hnd);
+  part1 = curl_mime_addpart(mime1);
+  curl_mime_filedata(part1, img_file);
+  curl_mime_name(part1, "file");
+  curl_easy_setopt(hnd, CURLOPT_MIMEPOST, mime1);
+  curl_easy_setopt(hnd, CURLOPT_USERAGENT, "curl/8.5.0");
+  curl_easy_setopt(hnd, CURLOPT_MAXREDIRS, 50L);
+  curl_easy_setopt(hnd, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+  curl_easy_setopt(hnd, CURLOPT_CUSTOMREQUEST, "POST");
+  curl_easy_setopt(hnd, CURLOPT_FTP_SKIP_PASV_IP, 1L);
+  curl_easy_setopt(hnd, CURLOPT_TCP_KEEPALIVE, 1L);
+
+  ret = curl_easy_perform(hnd);
+
+  curl_easy_cleanup(hnd);
+  hnd = NULL;
+  curl_mime_free(mime1);
+  mime1 = NULL;
+
+  return (int)ret;
+}
+
+
+/**
+ * Helper function to upload all the images to the image service database that
+ * correspond to the game_data table.
+ */
+int upload_all_images(sqlite3 *db)
+{
+    struct dirent *entry;
+    DIR *dir = opendir("./boxart_by_id");
+    if (dir == NULL) die_db("error reading directory", db);
+
+    Row *img_files = row_init();
+
+    while ((entry = readdir(dir)) != NULL) {
+        if (*entry->d_name != '.')
+            row_append_field(img_files, d_str_init(entry->d_name));
+    }
+    closedir(dir);
+
+    for (int i = 0; i < img_files->size; i++) {
+        D_String *filename = row_get_field(img_files, i);
+        d_str_prepend("./boxart_by_id/", filename);
+
+        int rc = upload_img_to_service("127.0.0.1:5002/api/images/upload", filename->data);
+        if (rc) die_db("Error upload image", db);
+    }
+
+    row_free(img_files);
+    return 0;
+}
+
+/**
+ * Gets the image from the microservice by game ID and loads into memory. Code
+ * partly generated by curl command --libcurl.
+ *
+ * Doesn't have boxart for japanese games.
+ *
+ * Equivalent to: curl -sL URL
+ */
+D_String *get_img_by_id(const char *game_id)
+{
+    //char command[256];
+    //snprintf(command, sizeof(command), "curl -sL %s | viu - -w 10", url);
+    //system(command);
+    //return 0;
+    char url[128];
+    snprintf(url, sizeof(url), "127.0.0.1:5002/api/images/%s.png", game_id);
+
+    D_String *chunk = malloc(sizeof(D_String));
+    chunk->data = malloc(1);
+    chunk->size = 0;
+
+    CURLcode result = curl_global_init(CURL_GLOBAL_ALL);
+    if (result != CURLE_OK) return NULL;
+
+    CURLcode ret;
+    CURL *curl = curl_easy_init();
+    if (curl) {
+        curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 102400L);
+        curl_easy_setopt(curl, CURLOPT_URL, url);
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 1L);
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "curl/8.5.0");
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 50L);
+        curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+        curl_easy_setopt(curl, CURLOPT_FTP_SKIP_PASV_IP, 1L);
+        curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+
+        // Send data to callback
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
+
+        // Pass chunk to callback
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)chunk);
+
+        ret = curl_easy_perform(curl);
+        if (ret != CURLE_OK) {
+            fprintf(stderr, "Error: %s\n", curl_easy_strerror(ret));
+            return NULL;
+        }
+        curl_easy_cleanup(curl);
+    }
+    curl_global_cleanup();
+    return chunk;
+}
+
+int viu_display_image(D_String *img_blob)
+{
+    FILE *p = popen("viu - -w 15", "w");
+    if (!p) return 1;
+
+    //fprintf(p, "%s", img_blob->data);
+    size_t rc = fwrite(img_blob->data, sizeof(*img_blob->data), img_blob->size, p);
+    if (rc == -1) return 1;
+
+    pclose(p);
+    return 0;
 }

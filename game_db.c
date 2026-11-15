@@ -114,11 +114,17 @@ void menu_update_game(sqlite3 *db);
 void menu_delete_game(sqlite3 *db);
 
 // Libcurl / JSON things to interact with microservices
+int test_health(const char *url);
+int check_all_services(void);
+size_t bytes_only(void *buffer, size_t size, size_t nmemb, void *userp);
+size_t write_cb(char *contents, size_t size, size_t nmemb, void *userp);
+
 void collection_to_json_arr(sqlite3 *db, D_String *json_arr);
 void game_data_to_json_arr(sqlite3 *db, D_String *json_arr);
-size_t write_cb(char *contents, size_t size, size_t nmemb, void *userp);
 D_String *call_filter_microservice(const char *url, D_String *json);
-D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *field, const char *value, const char *op);
+D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *value, const char *op, const char *field);
+void filter_and_print(sqlite3 *db, const char *table_name, const char *value, const char *op, const char *field);
+
 int upload_img_to_service(const char *url, const char *img_file);
 int upload_all_images(sqlite3 *db);
 D_String *get_img_by_id(const char *game_id);
@@ -130,6 +136,10 @@ int main(void)
     sqlite3 *db;
     int rc;
     char option = '0';
+
+    // Check the health of the microservices (make sure they are on)
+    rc = check_all_services();
+    if (rc) return 1;
 
     printf(
         G_ON // set terminal to green
@@ -536,13 +546,21 @@ void print_game_table(Table *game_table, const char option)
     if (option == '3') {
         Row *game_info = table_get_row(game_table, 0);
         print_bar(57);
+        D_String *img_blob = get_img_by_id(row_get_field_str(game_info, 0));
+        if (img_blob != NULL) {
+            viu_display_image(img_blob);
+            d_str_free(img_blob);
+        }
+        else {
+            printf("  (no image)\n\n");
+        }
         printf(G_ON
-               "| Title: "C_OFF"%-49s"G_ON"|\n"
-               "| Release Year: "C_OFF"%-42s"G_ON"|\n"
-               "| Developer: "C_OFF"%-45s"G_ON"|\n"
-               "| Publisher: "C_OFF"%-45s"G_ON"|\n"
-               "| Genre: "C_OFF"%-49s"G_ON"|\n"
-               "| Score: "C_OFF"%-49s"G_ON"|\n"
+               "  Title: "C_OFF"%-49s"G_ON"\n"
+               "  Release Year: "C_OFF"%-42s"G_ON"\n"
+               "  Developer: "C_OFF"%-45s"G_ON"\n"
+               "  Publisher: "C_OFF"%-45s"G_ON"\n"
+               "  Genre: "C_OFF"%-49s"G_ON"\n"
+               "  Score: "C_OFF"%-49s"G_ON"\n"
                C_OFF,
                row_get_field_str(game_info, 2), row_get_field_str(game_info, 3),
                row_get_field_str(game_info, 4), row_get_field_str(game_info, 5),
@@ -558,16 +576,23 @@ void print_game_table(Table *game_table, const char option)
         get_checkbox_vals(game_info, checkbox);
 
         // Print the boxart to the terminal using viu
-        //D_String *img_blob = get_img_by_id(row_get_field_str(game_info))
+        D_String *img_blob = get_img_by_id(row_get_field_str(game_info, 0));
+        if (img_blob != NULL) {
+            viu_display_image(img_blob);
+            d_str_free(img_blob);
+        }
+        else {
+            printf("  (no image)\n\n");
+        }
         printf(G_ON
-               "| Title:"C_OFF" %-49s"G_ON"|\n"
-               "| Release Date:"C_OFF" %-42s"G_ON"|\n"
-               "| Developer:"C_OFF" %-45s"G_ON"|\n"
-               "| Publisher:"C_OFF" %-45s"G_ON"|\n"
-               "| Genre:"C_OFF" %-49s"G_ON"|\n"
-               "| Score:"C_OFF" %-49s"G_ON"|\n"
-               "| Condition:"C_OFF" cart "R_ON"[%c]"C_OFF", boxed "R_ON"[%c]"C_OFF
-                            ", manual "R_ON"[%c]"C_OFF", sealed "R_ON"[%c]"C_OFF"  "G_ON"|\n"
+               "  Title:"C_OFF" %-49s"G_ON"\n"
+               "  Release Date:"C_OFF" %-42s"G_ON"\n"
+               "  Developer:"C_OFF" %-45s"G_ON"\n"
+               "  Publisher:"C_OFF" %-45s"G_ON"\n"
+               "  Genre:"C_OFF" %-49s"G_ON"\n"
+               "  Score:"C_OFF" %-49s"G_ON"\n"
+               "  Condition:"C_OFF" cart "R_ON"[%c]"C_OFF", boxed "R_ON"[%c]"C_OFF
+                            ", manual "R_ON"[%c]"C_OFF", sealed "R_ON"[%c]"C_OFF"  "G_ON"\n"
                C_OFF,
                row_get_field_str(game_info, 2), row_get_field_str(game_info, 3),
                row_get_field_str(game_info, 4), row_get_field_str(game_info, 5),
@@ -850,7 +875,6 @@ void menu_add_game(sqlite3 *db)
         if (get_input_str(input_buf, sizeof(input_buf)))
             die_db("menu_add_game error getting user input", db);
 
-        // TODO: Use search and filter here for multiple options
         printf("\n\nYou entered: \"%s\". Checking if it exists in game_data...\n", input_buf);
 
         char command[384 + sizeof(input_buf)];
@@ -868,7 +892,11 @@ void menu_add_game(sqlite3 *db)
         if (game_data_result->size == 0) {
             table_free(game_data_result);
             printf("Looks like the database doesn't have that game!\n"
-                   "Try again?\n(y/n) ");
+                   "Here are the closest matches:\n\n");
+
+            filter_and_print(db, "game_data", input_buf, "in", "title");
+
+            printf("\nTry again?\n(y/n) ");
 
             char option = get_input_char("yn");
             if (option != 'y') {
@@ -882,7 +910,7 @@ void menu_add_game(sqlite3 *db)
         D_String *collection_id = table_get_field(game_data_result, 0, 1);
         if (collection_id->size != 0) {
             table_free(game_data_result);
-            printf("Looks like you already have that game in your collection!\n"
+            printf("Looks like you already have that game in your collection!\n\n"
                    "Try again?\n(y/n) ");
 
             char option = get_input_char("yn");
@@ -929,7 +957,11 @@ void menu_update_game(sqlite3 *db)
         if (game_from_collection->size == 0) {
             table_free(game_from_collection);
             printf("Looks like you don't have that game in your collection!\n"
-                   "Try again?\n(y/n) ");
+                   "Here are the closest matches:\n\n");
+
+            filter_and_print(db, "collection", input_buf, "in", "title");
+
+            printf("\nTry again?\n(y/n) ");
 
             char option = get_input_char("yn");
             if (option != 'y') {
@@ -975,8 +1007,11 @@ void menu_delete_game(sqlite3 *db)
         if (game_from_collection->size == 0) {
             table_free(game_from_collection);
             printf("Looks like you don't have that game in your collection!\n"
-                   "Try again?\n(y/n)");
+                   "Here are the closest matches:\n\n");
 
+            filter_and_print(db, "collection", input_buf, "in", "title");
+
+            printf("\nTry again?\n(y/n) ");
             char option = get_input_char("yn");
             printf("\n");
             if (option != 'y') {
@@ -1004,6 +1039,64 @@ void menu_delete_game(sqlite3 *db)
 
 
 // Libcurl / JSON functions to interact with microservices --------------------
+
+/**
+ * Callback function used to stop libcurl command from printing to stdout and
+ * only return the bytes received.
+ *
+ */
+size_t bytes_only(void *buffer, size_t size, size_t nmemb, void *userp)
+{
+   return size * nmemb;
+}
+
+/**
+ * Makes sure all the microservices are working by sending a request to check
+ * the health of the program.
+ *
+ * Basic equivalent to "curl URL" on commandline
+ */
+int test_health(const char *url)
+{
+  CURLcode ret;
+  CURL *hnd;
+
+  hnd = curl_easy_init();
+  curl_easy_setopt(hnd, CURLOPT_BUFFERSIZE, 102400L);
+  curl_easy_setopt(hnd, CURLOPT_URL, url);
+  curl_easy_setopt(hnd, CURLOPT_NOPROGRESS, 1L);
+  curl_easy_setopt(hnd, CURLOPT_USERAGENT, "curl/8.5.0");
+  curl_easy_setopt(hnd, CURLOPT_MAXREDIRS, 50L);
+  curl_easy_setopt(hnd, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+  curl_easy_setopt(hnd, CURLOPT_FTP_SKIP_PASV_IP, 1L);
+  curl_easy_setopt(hnd, CURLOPT_TCP_KEEPALIVE, 1L);
+
+  // Don't write to stdout
+  curl_easy_setopt(hnd, CURLOPT_WRITEFUNCTION, bytes_only);
+
+  ret = curl_easy_perform(hnd);
+
+  curl_easy_cleanup(hnd);
+  hnd = NULL;
+
+  return (int)ret;
+}
+
+/**
+ * Helper function to test the health of all services required by the main
+ * program.
+ */
+int check_all_services(void)
+{
+    // Image service
+    int rc = test_health("127.0.0.1:5002/health");
+    if (rc) {
+        fprintf(stderr, "Image Service is not running\n");
+        return 1;
+    }
+    return 0;
+}
+
 
 // Filter service -------------------------------------------------------------
 
@@ -1075,6 +1168,7 @@ size_t write_cb(char *contents, size_t size, size_t nmemb, void *userp)
     mem->data = ptr;
     memcpy(&mem->data[mem->size], contents, realsize);
     mem->size += realsize;
+    mem->capacity += realsize;
     mem->data[mem->size] = 0;
 
     return realsize;
@@ -1085,10 +1179,9 @@ size_t write_cb(char *contents, size_t size, size_t nmemb, void *userp)
  */
 D_String *call_filter_microservice(const char *url, D_String *json)
 {
-    D_String *ret_json = NULL; // Replace
-    D_String chunk;
-    chunk.data = malloc(1);
-    chunk.size = 0;
+    D_String *chunk = malloc(sizeof(D_String));
+    chunk->data = malloc(1);
+    chunk->size = 0;
 
     CURLcode result = curl_global_init(CURL_GLOBAL_ALL);
     if (result != CURLE_OK) return NULL;
@@ -1112,7 +1205,7 @@ D_String *call_filter_microservice(const char *url, D_String *json)
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
 
         // Pass chunk to callback
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&chunk);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)chunk);
 
         // Set user-agent field
         curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
@@ -1121,22 +1214,20 @@ D_String *call_filter_microservice(const char *url, D_String *json)
         res = curl_easy_perform(curl);
         if (res != CURLE_OK) {
             fprintf(stderr, "Error: %s\n", curl_easy_strerror(res));
+            d_str_free(chunk);
             return NULL;
-        } else {
-            ret_json = d_str_init(chunk.data);
         }
         curl_easy_cleanup(curl);
     }
     curl_global_cleanup();
-    free(chunk.data);
-    return ret_json;
+    return chunk;
 }
 
 /**
  * Filters table field by keyword using the given operation. Creates JSON to
  * send to microservice
  */
-D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *field, const char *value, const char *op)
+D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *value, const char *op, const char *field)
 {
     char buf[128];
     snprintf(buf, sizeof(buf),
@@ -1151,10 +1242,42 @@ D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *field
     else if (!strncmp(table_name, "game_data", strlen(table_name)))
         game_data_to_json_arr(db, json);
     else
-        die_db("error with table_name in get-filter_json", db);
+        die_db("error with table_name in get_filter_json", db);
 
     d_str_append(json, "}");
     return json;
+}
+
+/**
+ * Searches a table for a title and then prints the closest matching result
+ * by testing for string containment.
+ */
+void filter_and_print(sqlite3 *db, const char *table_name, const char *value, const char *op, const char *field)
+{
+    D_String *filter_json = get_filter_json(db, table_name, value, op, field);
+    D_String *ret_json = call_filter_microservice("127.0.0.1:5003/api/filter", filter_json);
+
+    cJSON *json_obj = cJSON_Parse(ret_json->data);
+    if (json_obj == NULL) die_db("error parsing json in filter_and_print", db);
+
+    int arrsize = cJSON_GetArraySize(json_obj);
+    if (arrsize != 0) {
+        print_bar(57);
+        cJSON *item = NULL;
+        cJSON_ArrayForEach(item, json_obj) {
+            if (cJSON_IsObject(item)) {
+                cJSON *field_val = cJSON_GetObjectItem(item, field);
+                if (cJSON_IsString(field_val) && (field_val->valuestring != NULL))
+                    printf("  %s\n", field_val->valuestring);
+            }
+        }
+        print_bar(57);
+    } else {
+        printf("(No matches found)\n");
+    }
+    cJSON_Delete(json_obj);
+    d_str_free(filter_json);
+    d_str_free(ret_json);
 }
 
 // Image microservice ---------------------------------------------------------
@@ -1241,10 +1364,7 @@ int upload_all_images(sqlite3 *db)
  */
 D_String *get_img_by_id(const char *game_id)
 {
-    //char command[256];
-    //snprintf(command, sizeof(command), "curl -sL %s | viu - -w 10", url);
-    //system(command);
-    //return 0;
+    long status_code = 0;
     char url[128];
     snprintf(url, sizeof(url), "127.0.0.1:5002/api/images/%s.png", game_id);
 
@@ -1279,21 +1399,27 @@ D_String *get_img_by_id(const char *game_id)
             fprintf(stderr, "Error: %s\n", curl_easy_strerror(ret));
             return NULL;
         }
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status_code);
         curl_easy_cleanup(curl);
     }
     curl_global_cleanup();
+
+    if (status_code != 200) {
+        d_str_free(chunk);
+        return NULL;
+    }
     return chunk;
 }
 
 int viu_display_image(D_String *img_blob)
 {
-    FILE *p = popen("viu - -w 15", "w");
+    FILE *p = popen("viu - -x 2 -w 15", "w");
     if (!p) return 1;
 
-    //fprintf(p, "%s", img_blob->data);
     size_t rc = fwrite(img_blob->data, sizeof(*img_blob->data), img_blob->size, p);
     if (rc == -1) return 1;
 
     pclose(p);
+    printf("\n");
     return 0;
 }

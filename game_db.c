@@ -94,7 +94,7 @@ int get_input_str(char *input_buf, int buf_size);
 int row_find_max_len(Row *r);
 void print_bar(int length);
 void get_checkbox_vals(Row *game_info, char *checkbox);
-void print_game_table(Table *game_table, const char option);
+void print_game_table(Table *game_table, const char option, int img_width);
 Table *select_to_table(sqlite3 *db, const char* command);
 
 // sqlite3 callback functions
@@ -109,6 +109,7 @@ void update_from_collection(sqlite3 *db, Row *game);
 void delete_from_collection(sqlite3 *db, Row *game);
 
 // Menus
+void menu_browse_collection(sqlite3 *db);
 void menu_add_game(sqlite3 *db);
 void menu_update_game(sqlite3 *db);
 void menu_delete_game(sqlite3 *db);
@@ -128,7 +129,7 @@ void filter_and_print(sqlite3 *db, const char *table_name, const char *value, co
 int upload_img_to_service(const char *url, const char *img_file);
 int upload_all_images(sqlite3 *db);
 D_String *get_img_by_id(const char *game_id);
-int viu_display_image(D_String *img_blob);
+int viu_display_image(D_String *img_blob, int width);
 
 
 int main(void)
@@ -196,7 +197,7 @@ int main(void)
                "|               "C_OFF"Main Menu"G_ON"               |\n"
                "|---------------------------------------|\n"
                "|"C_OFF"Choose an option:"G_ON"                      |\n"
-               "|"B_ON"(1) "C_OFF"Display current collection"G_ON"         |\n"
+               "|"B_ON"(1) "C_OFF"Browse current collection"G_ON"          |\n"
                "|"B_ON"(2) "C_OFF"Add a game to the collection"G_ON"       |\n"
                "|"B_ON"(3) "C_OFF"Update a game in the collection"G_ON"    |\n"
                "|"B_ON"(4) "C_OFF"Delete a game from your collection"G_ON" |\n"
@@ -209,7 +210,7 @@ int main(void)
 
         switch(option) {
         case '1':
-            display_collection(db);
+            menu_browse_collection(db);
             break;
         case '2':
             menu_add_game(db);
@@ -531,7 +532,7 @@ void get_checkbox_vals(Row *game_info, char *checkbox)
  * it all or just a list of titles.
  * TODO: Use image service to display the box art.
  */
-void print_game_table(Table *game_table, const char option)
+void print_game_table(Table *game_table, const char option, int img_width)
 {
     // Titles only
     if (option == '2') {
@@ -548,7 +549,7 @@ void print_game_table(Table *game_table, const char option)
         print_bar(57);
         D_String *img_blob = get_img_by_id(row_get_field_str(game_info, 0));
         if (img_blob != NULL) {
-            viu_display_image(img_blob);
+            viu_display_image(img_blob, img_width);
             d_str_free(img_blob);
         }
         else {
@@ -578,7 +579,7 @@ void print_game_table(Table *game_table, const char option)
         // Print the boxart to the terminal using viu
         D_String *img_blob = get_img_by_id(row_get_field_str(game_info, 0));
         if (img_blob != NULL) {
-            viu_display_image(img_blob);
+            viu_display_image(img_blob, img_width);
             d_str_free(img_blob);
         }
         else {
@@ -769,11 +770,48 @@ void display_collection(sqlite3 *db)
     if (collection->size == 0)
         printf("It looks like your collection is empty!");
     else
-        print_game_table(collection, option);
+        print_game_table(collection, option, 15);
     printf("\n");
 
     table_free(collection);
     printf("Back to main menu...\n\n");
+}
+
+/**
+ * Searches collection table for a specific game by title and displays the
+ * result if found.
+ */
+Table *search_collection(sqlite3 *db, const char* prompt)
+{
+    char input_buf[128];
+    Table *game_from_collection = NULL;
+
+    while (1) {
+        printf("%s", prompt);
+        if (get_input_str(input_buf, sizeof(input_buf)))
+            die_db("search_collection error getting user input", db);
+
+        printf("\nYou entered: \"%s\". Checking if exists in collection...\n\n", input_buf);
+
+        game_from_collection = game_to_table(db, input_buf);
+
+        if (game_from_collection->size == 0) {
+            table_free(game_from_collection);
+            printf("Looks like you don't have that game in your collection!\n"
+                   "Here are the closest matches:\n\n");
+
+            filter_and_print(db, "collection", input_buf, "in", "title");
+
+            printf("\nTry again?\n(y/n) ");
+
+            char option = get_input_char("yn");
+            if (option != 'y')
+                return NULL;
+
+            continue;
+        }
+        return game_from_collection;
+    }
 }
 
 /**
@@ -862,6 +900,34 @@ void delete_from_collection(sqlite3 *db, Row *game)
 // Menus for CLI --------------------------------------------------------------
 
 /**
+ * Sub-menu for actions to browse collection
+ */
+void menu_browse_collection(sqlite3 *db)
+{
+    printf(G_ON
+           "|---------------------------------------|\n"
+           "|"C_OFF"Choose an option:"G_ON"                      |\n"
+           "|"B_ON"(1) "C_OFF"Display all games in collection"G_ON"    |\n"
+           "|"B_ON"(2) "C_OFF"Search for a game by name"G_ON"          |\n"
+           "|---------------------------------------|\n"
+           C_OFF);
+
+    char option = get_input_char("12");
+    if (option == '1') {
+        display_collection(db);
+    } else if (option == '2') {
+        char *prompt = "Enter title of game:\n";
+        Table *game = search_collection(db, prompt);
+        if (game == NULL) {
+            printf("Back to main menu...\n");
+            return;
+        }
+        print_game_table(game, '1', 24);
+    }
+    printf("\nBack to main menu...\n");
+}
+
+/**
  * Sub-menu to add a game to the collection.
  */
 void menu_add_game(sqlite3 *db)
@@ -924,7 +990,7 @@ void menu_add_game(sqlite3 *db)
     }
     printf("Game found! Here's the info:\n\n");
 
-    print_game_table(game_data_result, '3');
+    print_game_table(game_data_result, '3', 24);
 
     printf("\nAdd to collection?\n(y/n) ");
 
@@ -942,39 +1008,15 @@ void menu_add_game(sqlite3 *db)
  */
 void menu_update_game(sqlite3 *db)
 {
-    char input_buf[128];
-    Table *game_from_collection = NULL;
-
-    while (1) {
-        printf("Enter title of game to update:\n");
-        if (get_input_str(input_buf, sizeof(input_buf)))
-            die_db("menu_update_game error getting user input", db);
-
-        printf("\nYou entered: \"%s\". Checking if exists in collection...\n\n", input_buf);
-
-        game_from_collection = game_to_table(db, input_buf);
-
-        if (game_from_collection->size == 0) {
-            table_free(game_from_collection);
-            printf("Looks like you don't have that game in your collection!\n"
-                   "Here are the closest matches:\n\n");
-
-            filter_and_print(db, "collection", input_buf, "in", "title");
-
-            printf("\nTry again?\n(y/n) ");
-
-            char option = get_input_char("yn");
-            if (option != 'y') {
-                printf("Back to main menu...\n");
-                return;
-            }
-            continue;
-        }
-        break;
+    char *prompt = "Enter title of game to update:\n";
+    Table *game_from_collection = search_collection(db, prompt);
+    if (game_from_collection == NULL) {
+        printf("Back to main menu...\n");
+        return;
     }
 
     printf("Game found! Here's the info:\n");
-    print_game_table(game_from_collection, '1');
+    print_game_table(game_from_collection, '1', 24);
 
     printf("Are you sure you want to update this game in your collection?\n(y/n) ");
 
@@ -992,39 +1034,15 @@ void menu_update_game(sqlite3 *db)
  */
 void menu_delete_game(sqlite3 *db)
 {
-    char input_buf[128];
-    Table *game_from_collection = NULL;
-
-    while (1) {
-        printf("Enter title of game to delete:\n");
-        if (get_input_str(input_buf, sizeof(input_buf)))
-            die_db("menu_delete_game error getting user input", db);
-
-        printf("\nYou entered: \"%s\". Checking if exists in collection...\n\n", input_buf);
-
-        game_from_collection = game_to_table(db, input_buf);
-
-        if (game_from_collection->size == 0) {
-            table_free(game_from_collection);
-            printf("Looks like you don't have that game in your collection!\n"
-                   "Here are the closest matches:\n\n");
-
-            filter_and_print(db, "collection", input_buf, "in", "title");
-
-            printf("\nTry again?\n(y/n) ");
-            char option = get_input_char("yn");
-            printf("\n");
-            if (option != 'y') {
-                printf("Back to main menu...\n");
-                return;
-            }
-            continue;
-        }
-        break;
+    char *prompt = "Enter title of game to delete:\n";
+    Table *game_from_collection = search_collection(db, prompt);
+    if (game_from_collection == NULL) {
+        printf("Back to main menu...\n");
+        return;
     }
 
     printf("Game found! Here's the info:\n");
-    print_game_table(game_from_collection, '1');
+    print_game_table(game_from_collection, '1', 24);
 
     printf("Are you sure you want to delete this from your collection?\n(y/n) ");
 
@@ -1043,7 +1061,6 @@ void menu_delete_game(sqlite3 *db)
 /**
  * Callback function used to stop libcurl command from printing to stdout and
  * only return the bytes received.
- *
  */
 size_t bytes_only(void *buffer, size_t size, size_t nmemb, void *userp)
 {
@@ -1411,9 +1428,11 @@ D_String *get_img_by_id(const char *game_id)
     return chunk;
 }
 
-int viu_display_image(D_String *img_blob)
+int viu_display_image(D_String *img_blob, int width)
 {
-    FILE *p = popen("viu - -x 2 -w 15", "w");
+    char command[64];
+    snprintf(command, sizeof(command), "viu - -x 2 -w %d", width);
+    FILE *p = popen(command, "w");
     if (!p) return 1;
 
     size_t rc = fwrite(img_blob->data, sizeof(*img_blob->data), img_blob->size, p);

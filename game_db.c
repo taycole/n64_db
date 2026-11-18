@@ -34,7 +34,9 @@
 // Terminal escape sequences to color text Red, Green or Blue, or turn off
 #define     R_ON     "\x1b[31m"
 #define     G_ON     "\x1b[32m"
+#define     Y_ON     "\x1b[33m"
 #define     B_ON     "\x1b[34m"
+#define     M_ON     "\x1b[35m"
 
 #define     C_OFF    "\x1b[0m"
 
@@ -119,17 +121,26 @@ int test_health(const char *url);
 int check_all_services(void);
 size_t bytes_only(void *buffer, size_t size, size_t nmemb, void *userp);
 size_t write_cb(char *contents, size_t size, size_t nmemb, void *userp);
-
 void collection_to_json_arr(sqlite3 *db, D_String *json_arr);
 void game_data_to_json_arr(sqlite3 *db, D_String *json_arr);
-D_String *call_filter_microservice(const char *url, D_String *json);
+D_String *post_req_service(const char *url, D_String *json);
+
+// Filter service
 D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *value, const char *op, const char *field);
 void filter_and_print(sqlite3 *db, const char *table_name, const char *value, const char *op, const char *field);
 
+// Image service
 int upload_img_to_service(const char *url, const char *img_file);
 int upload_all_images(sqlite3 *db);
 D_String *get_img_by_id(const char *game_id);
 int viu_display_image(D_String *img_blob, int width);
+
+// random string service
+D_String *get_random_msg(const char *group);
+
+// Statistics service
+
+// Trivia game
 
 
 int main(void)
@@ -179,19 +190,12 @@ int main(void)
     rc = sqlite3_open("./n64_database.db", &db);
     if (rc) die_db("Couldn't open database", db);
 
-    //TEST Search/filter
-    //D_String *json = get_filter_json(db, "collection", "title", "Super", "in");
-    //printf("Sent: \n%s\n\n", json->data);
-    //D_String *test = call_filter_microservice("127.0.0.1:5003/api/filter", json);
-    //printf("Response: \n%s\n\n", test->data);
-
-    // TEST image service
-    //D_String *test = get_img_by_id("386");
-    //viu_display_image(test);
-    //d_str_free(test);
-
     // Main Menu
     while (option != '6') {
+        D_String *msg = get_random_msg("facts");
+        printf(Y_ON"Random Fact: %s\n\n"C_OFF, msg->data);
+        d_str_free(msg);
+
         printf(G_ON
                "|---------------------------------------|\n"
                "|               "C_OFF"Main Menu"G_ON"               |\n"
@@ -225,7 +229,9 @@ int main(void)
             reset_database(db);
             break;
         case '6':
-            printf("Bye!!\n");
+            msg = get_random_msg("goodbye");
+            printf(M_ON"%s\n\n"C_OFF, msg->data);
+            d_str_free(msg);
             break;
         default:
             die_db("problem with get_input_char", db);
@@ -1114,9 +1120,6 @@ int check_all_services(void)
     return 0;
 }
 
-
-// Filter service -------------------------------------------------------------
-
 /**
  * Appends all the game collection info to a string as a JSON array.
  */
@@ -1192,9 +1195,10 @@ size_t write_cb(char *contents, size_t size, size_t nmemb, void *userp)
 }
 
 /**
- * Calls the filter microservice via libcurl and gets the JSON response.
+ * Calls the microservice via libcurl POST request and gets the JSON response.
+ * Sends JSON in the POST request.
  */
-D_String *call_filter_microservice(const char *url, D_String *json)
+D_String *post_req_service(const char *url, D_String *json)
 {
     D_String *chunk = malloc(sizeof(D_String));
     chunk->data = malloc(1);
@@ -1241,6 +1245,54 @@ D_String *call_filter_microservice(const char *url, D_String *json)
 }
 
 /**
+ * Calls the microservice via libcurl GET request and gets the JSON response.
+ */
+D_String *get_req_service(const char *url)
+{
+    D_String *chunk = malloc(sizeof(D_String));
+    chunk->data = malloc(1);
+    chunk->size = 0;
+
+    CURLcode result = curl_global_init(CURL_GLOBAL_ALL);
+    if (result != CURLE_OK) return NULL;
+
+    CURL *curl = curl_easy_init();
+    if (curl) {
+        CURLcode res;
+
+        // specify URL
+        curl_easy_setopt(curl, CURLOPT_URL, url);
+
+        // Set content type
+        struct curl_slist *headers = NULL;
+        headers = curl_slist_append(headers, "Content-Type: application/json");
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
+        // Send data to callback function
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
+
+        // Pass chunk to callback
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)chunk);
+
+        // Set user-agent field
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, "libcurl-agent/1.0");
+
+        // Get the data
+        res = curl_easy_perform(curl);
+        if (res != CURLE_OK) {
+            fprintf(stderr, "Error: %s\n", curl_easy_strerror(res));
+            d_str_free(chunk);
+            return NULL;
+        }
+        curl_easy_cleanup(curl);
+    }
+    curl_global_cleanup();
+    return chunk;
+}
+
+// Filter service -------------------------------------------------------------
+
+/**
  * Filters table field by keyword using the given operation. Creates JSON to
  * send to microservice
  */
@@ -1272,7 +1324,7 @@ D_String *get_filter_json(sqlite3 *db, const char *table_name, const char *value
 void filter_and_print(sqlite3 *db, const char *table_name, const char *value, const char *op, const char *field)
 {
     D_String *filter_json = get_filter_json(db, table_name, value, op, field);
-    D_String *ret_json = call_filter_microservice("127.0.0.1:5003/api/filter", filter_json);
+    D_String *ret_json = post_req_service("127.0.0.1:5003/api/filter", filter_json);
 
     cJSON *json_obj = cJSON_Parse(ret_json->data);
     if (json_obj == NULL) die_db("error parsing json in filter_and_print", db);
@@ -1442,3 +1494,33 @@ int viu_display_image(D_String *img_blob, int width)
     printf("\n");
     return 0;
 }
+
+
+// random string service ------------------------------------------------------
+
+/**
+ * Gets a random string from the microservice by group
+ */
+D_String *get_random_msg(const char *group)
+{
+    char url[128];
+    snprintf(url, sizeof(url), "127.0.0.1:5011/api/random-string/%s", group);
+    return get_req_service(url);
+}
+
+
+// Statistics service ---------------------------------------------------------
+
+// Trivia game ----------------------------------------------------------------
+
+
+
+//TEST Search/filter
+//D_String *json = get_filter_json(db, "collection", "title", "Super", "in");
+//printf("Sent: \n%s\n\n", json->data);
+//D_String *test = call_filter_microservice("127.0.0.1:5003/api/filter", json);
+//printf("Response: \n%s\n\n", test->data);
+// TEST image service
+//D_String *test = get_img_by_id("386");
+//viu_display_image(test);
+//d_str_free(test);

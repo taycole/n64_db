@@ -190,18 +190,18 @@ int main(void)
     rc = sqlite3_open("./n64_database.db", &db);
     if (rc) die_db("Couldn't open database", db);
 
+    D_String *msg = get_random_msg("facts");
+    printf(Y_ON"Random Fact: %s\n\n"C_OFF, msg->data);
+    d_str_free(msg);
+
     // Main Menu
     while (option != '6') {
-        D_String *msg = get_random_msg("facts");
-        printf(Y_ON"Random Fact: %s\n\n"C_OFF, msg->data);
-        d_str_free(msg);
-
         printf(G_ON
                "|---------------------------------------|\n"
-               "|               "C_OFF"Main Menu"G_ON"               |\n"
+               "|               Main Menu               |\n"
                "|---------------------------------------|\n"
                "|"C_OFF"Choose an option:"G_ON"                      |\n"
-               "|"B_ON"(1) "C_OFF"Browse current collection"G_ON"          |\n"
+               "|"B_ON"(1) "C_OFF"Browse or Interact with collection"G_ON" |\n"
                "|"B_ON"(2) "C_OFF"Add a game to the collection"G_ON"       |\n"
                "|"B_ON"(3) "C_OFF"Update a game in the collection"G_ON"    |\n"
                "|"B_ON"(4) "C_OFF"Delete a game from your collection"G_ON" |\n"
@@ -777,10 +777,9 @@ void display_collection(sqlite3 *db)
         printf("It looks like your collection is empty!");
     else
         print_game_table(collection, option, 15);
-    printf("\n");
 
+    printf("\n");
     table_free(collection);
-    printf("Back to main menu...\n\n");
 }
 
 /**
@@ -910,27 +909,42 @@ void delete_from_collection(sqlite3 *db, Row *game)
  */
 void menu_browse_collection(sqlite3 *db)
 {
-    printf(G_ON
-           "|---------------------------------------|\n"
-           "|"C_OFF"Choose an option:"G_ON"                      |\n"
-           "|"B_ON"(1) "C_OFF"Display all games in collection"G_ON"    |\n"
-           "|"B_ON"(2) "C_OFF"Search for a game by name"G_ON"          |\n"
-           "|---------------------------------------|\n"
-           C_OFF);
+    char option = '0';
+    while (option != '5') {
+        printf(G_ON
+               "|-----------------------------------------|\n"
+               "|        Interact with Collection         |\n"
+               "|-----------------------------------------|\n"
+               "|"C_OFF"Choose an option:"G_ON"                        |\n"
+               "|"B_ON"(1) "C_OFF"Display all games in collection"G_ON"      |\n"
+               "|"B_ON"(2) "C_OFF"Search for a game by name"G_ON"            |\n"
+               "|"B_ON"(3) "C_OFF"Review statistics on collection"G_ON"      |\n"
+               "|"B_ON"(4) "C_OFF"Answer a trivia question for a game"G_ON"  |\n"
+               "|"B_ON"(5) "C_OFF"Back to main menu"G_ON"                    |\n"
+               "|-----------------------------------------|\n"
+               C_OFF);
 
-    char option = get_input_char("12");
-    if (option == '1') {
-        display_collection(db);
-    } else if (option == '2') {
-        char *prompt = "Enter title of game:\n";
-        Table *game = search_collection(db, prompt);
-        if (game == NULL) {
-            printf("Back to main menu...\n");
-            return;
+        option = get_input_char("12345");
+        switch(option) {
+        case '1':
+            display_collection(db);
+            break;
+        case '2':
+            Table *game = search_collection(db, "Enter title of game:\n");
+            if (game != NULL) {
+                print_game_table(game, '1', 24);
+                table_free(game);
+            }
+            break;
+        case '3':
+            printf("Review stats!!\n\n");
+            break;
+        case '4':
+            printf("Review trivia!!\n\n");
+            break;
         }
-        print_game_table(game, '1', 24);
-    }
-    printf("\nBack to main menu...\n");
+        }
+    printf("\nBack to main menu...\n\n");
 }
 
 /**
@@ -1511,9 +1525,12 @@ D_String *get_random_msg(const char *group)
 
 // Statistics service ---------------------------------------------------------
 
+void display_statistics();
+
+
 // Trivia game ----------------------------------------------------------------
 
-
+void trivia_game();
 
 //TEST Search/filter
 //D_String *json = get_filter_json(db, "collection", "title", "Super", "in");

@@ -139,6 +139,7 @@ int viu_display_image(D_String *img_blob, int width);
 D_String *get_random_msg(const char *group);
 
 // Statistics service
+void display_statistics(sqlite3 *db);
 
 // Trivia game
 
@@ -542,10 +543,18 @@ void print_game_table(Table *game_table, const char option, int img_width)
 {
     // Titles only
     if (option == '2') {
-        print_bar(44);
+        print_bar(57);
         for (size_t i = 0; i < game_table->size; i++) {
-            printf(G_ON"|  Title:"C_OFF" %-35s"G_ON"|\n", table_get_field_str(game_table, i, 2));
-            print_bar(44);
+            Row *game_info = table_get_row(game_table, i);
+            char checkbox[4];
+            get_checkbox_vals(game_info, checkbox);
+            printf(G_ON
+                   "  Title:"C_OFF" %-49s"G_ON"\n"
+                   "  Condition:"C_OFF" cart "R_ON"[%c]"C_OFF", boxed "R_ON"[%c]"C_OFF
+                   ", manual "R_ON"[%c]"C_OFF", sealed "R_ON"[%c]"C_OFF"  "G_ON"\n",
+                   row_get_field_str(game_info, 2),
+                   checkbox[0], checkbox[1], checkbox[2], checkbox[3]);
+            print_bar(57);
         }
         return;
     }
@@ -937,7 +946,7 @@ void menu_browse_collection(sqlite3 *db)
             }
             break;
         case '3':
-            printf("Review stats!!\n\n");
+            display_statistics(db);
             break;
         case '4':
             printf("Review trivia!!\n\n");
@@ -1525,7 +1534,96 @@ D_String *get_random_msg(const char *group)
 
 // Statistics service ---------------------------------------------------------
 
-void display_statistics();
+void display_statistics(sqlite3 *db)
+{
+    D_String *req_json = d_str_init("{\"records\": ");
+    collection_to_json_arr(db, req_json);
+    d_str_append(req_json, "}");
+
+    D_String *response = post_req_service("127.0.0.1:5012/api/stats", req_json);
+
+    //printf("%s\n", response->data);
+    cJSON *json_obj = cJSON_Parse(response->data);
+    if (json_obj == NULL) die_db("error parsing json in display_statistics", db);
+
+    cJSON *frac = cJSON_GetObjectItem(json_obj, "frac_completed");
+    cJSON *carts = cJSON_GetObjectItem(json_obj, "carts");
+    cJSON *in_box = cJSON_GetObjectItem(json_obj, "in_box");
+    cJSON *manuals = cJSON_GetObjectItem(json_obj, "manuals");
+    cJSON *sealed = cJSON_GetObjectItem(json_obj, "sealed");
+
+    cJSON *top_dev = cJSON_GetObjectItem(json_obj, "top_dev");
+    cJSON *top_dev_g = cJSON_GetArrayItem(top_dev, 0);
+    cJSON *top_dev_s = cJSON_GetArrayItem(top_dev, 1);
+
+    cJSON *top_pub = cJSON_GetObjectItem(json_obj, "top_pub");
+    cJSON *top_pub_g = cJSON_GetArrayItem(top_pub, 0);
+    cJSON *top_pub_s = cJSON_GetArrayItem(top_pub, 1);
+
+    cJSON *top_genre = cJSON_GetObjectItem(json_obj, "top_genre");
+    cJSON *top_genre_g = cJSON_GetArrayItem(top_genre, 0);
+    cJSON *top_genre_s = cJSON_GetArrayItem(top_genre, 1);
+
+    cJSON *high_score = cJSON_GetObjectItem(json_obj, "high_score");
+    cJSON *high_score_s = cJSON_GetArrayItem(high_score, 0);
+    cJSON *high_score_n = cJSON_GetArrayItem(high_score, 1);
+
+    cJSON *low_score = cJSON_GetObjectItem(json_obj, "low_score");
+    cJSON *low_score_s = cJSON_GetArrayItem(low_score, 0);
+    cJSON *low_score_n = cJSON_GetArrayItem(low_score, 1);
+
+    print_bar(62);
+    printf(G_ON"  Percentage completed:"C_OFF" %.2f%%\n", frac->valuedouble*100);
+    printf(G_ON"  Number of carts:"C_OFF" %d\n", carts->valueint);
+    printf(G_ON"  Number of games in box:"C_OFF" %d\n", in_box->valueint);
+    printf(G_ON"  Number of manuals:"C_OFF" %d\n", manuals->valueint);
+    printf(G_ON"  Number of sealed games:"C_OFF" %d\n\n", sealed->valueint);
+    printf(G_ON"  Top developer:"C_OFF" %s (%d games)\n", top_dev_g->valuestring, top_dev_s->valueint);
+    printf(G_ON"  Top publisher:"C_OFF" %s (%d games)\n", top_pub_g->valuestring, top_pub_s->valueint);
+    printf(G_ON"  Top genre:"C_OFF"     %s (%d games)\n\n", top_genre_g->valuestring, top_genre_s->valueint);
+    printf(G_ON"  Your highest rated game:"C_OFF" %s (%.1f / 10.0)\n", high_score_n->valuestring, high_score_s->valuedouble);
+    printf(G_ON"  Your lowest rated game:"C_OFF"  %s (%.1f / 10.0)\n\n", low_score_n->valuestring, low_score_s->valuedouble);
+
+    printf(G_ON"Milestones: ....\n");
+    print_bar(62);
+
+    cJSON_Delete(json_obj);
+    d_str_free(response);
+    d_str_free(req_json);
+}
+
+
+/*
+
+{
+  "carts": 12,
+  "frac_completed": 0.03350515463917526,
+  "high_score": [
+    10.0,
+    "Zelda Ocarina of Time"
+  ],
+  "in_box": 7,
+  "low_score": [
+    5.4,
+    "Holy Magic Century"
+  ],
+  "manuals": 5,
+  "sealed": 6,
+  "top_dev": [
+    "Rare",
+    4
+  ],
+  "top_genre": [
+    "Platform",
+    4
+  ],
+  "top_pub": [
+    "Nintendo",
+    8
+  ]
+}
+
+ */
 
 
 // Trivia game ----------------------------------------------------------------

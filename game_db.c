@@ -142,6 +142,7 @@ D_String *get_random_msg(const char *group);
 void display_statistics(sqlite3 *db);
 
 // Trivia game
+void trivia_game(sqlite3 *db);
 
 
 int main(void)
@@ -549,7 +550,7 @@ void print_game_table(Table *game_table, const char option, int img_width)
             char checkbox[4];
             get_checkbox_vals(game_info, checkbox);
             printf(G_ON
-                   "  Title:"C_OFF" %-49s"G_ON"\n"
+                   "  Title:"C_OFF" %s"G_ON"\n"
                    "  Condition:"C_OFF" cart "R_ON"[%c]"C_OFF", boxed "R_ON"[%c]"C_OFF
                    ", manual "R_ON"[%c]"C_OFF", sealed "R_ON"[%c]"C_OFF"  "G_ON"\n",
                    row_get_field_str(game_info, 2),
@@ -571,12 +572,12 @@ void print_game_table(Table *game_table, const char option, int img_width)
             printf("  (no image)\n\n");
         }
         printf(G_ON
-               "  Title: "C_OFF"%-49s"G_ON"\n"
-               "  Release Year: "C_OFF"%-42s"G_ON"\n"
-               "  Developer: "C_OFF"%-45s"G_ON"\n"
-               "  Publisher: "C_OFF"%-45s"G_ON"\n"
-               "  Genre: "C_OFF"%-49s"G_ON"\n"
-               "  Score: "C_OFF"%-49s"G_ON"\n"
+               "  Title: "C_OFF"%s"G_ON"\n"
+               "  Release Year: "C_OFF"%s"G_ON"\n"
+               "  Developer: "C_OFF"%s"G_ON"\n"
+               "  Publisher: "C_OFF"%s"G_ON"\n"
+               "  Genre: "C_OFF"%s"G_ON"\n"
+               "  Score: "C_OFF"%s"G_ON"\n"
                C_OFF,
                row_get_field_str(game_info, 2), row_get_field_str(game_info, 3),
                row_get_field_str(game_info, 4), row_get_field_str(game_info, 5),
@@ -601,12 +602,12 @@ void print_game_table(Table *game_table, const char option, int img_width)
             printf("  (no image)\n\n");
         }
         printf(G_ON
-               "  Title:"C_OFF" %-49s"G_ON"\n"
-               "  Release Date:"C_OFF" %-42s"G_ON"\n"
-               "  Developer:"C_OFF" %-45s"G_ON"\n"
-               "  Publisher:"C_OFF" %-45s"G_ON"\n"
-               "  Genre:"C_OFF" %-49s"G_ON"\n"
-               "  Score:"C_OFF" %-49s"G_ON"\n"
+               "  Title:"C_OFF" %s"G_ON"\n"
+               "  Release Date:"C_OFF" %s"G_ON"\n"
+               "  Developer:"C_OFF" %s"G_ON"\n"
+               "  Publisher:"C_OFF" %s"G_ON"\n"
+               "  Genre:"C_OFF" %s"G_ON"\n"
+               "  Score:"C_OFF" %s"G_ON"\n"
                "  Condition:"C_OFF" cart "R_ON"[%c]"C_OFF", boxed "R_ON"[%c]"C_OFF
                             ", manual "R_ON"[%c]"C_OFF", sealed "R_ON"[%c]"C_OFF"  "G_ON"\n"
                C_OFF,
@@ -949,7 +950,7 @@ void menu_browse_collection(sqlite3 *db)
             display_statistics(db);
             break;
         case '4':
-            printf("Review trivia!!\n\n");
+            trivia_game(db);
             break;
         }
         }
@@ -1572,7 +1573,9 @@ void display_statistics(sqlite3 *db)
     cJSON *low_score_s = cJSON_GetArrayItem(low_score, 0);
     cJSON *low_score_n = cJSON_GetArrayItem(low_score, 1);
 
-    print_bar(62);
+    cJSON *milestones = cJSON_GetObjectItem(json_obj, "milestones");
+
+    print_bar(70);
     printf(G_ON"  Percentage completed:"C_OFF" %.2f%%\n", frac->valuedouble*100);
     printf(G_ON"  Number of carts:"C_OFF" %d\n", carts->valueint);
     printf(G_ON"  Number of games in box:"C_OFF" %d\n", in_box->valueint);
@@ -1584,58 +1587,69 @@ void display_statistics(sqlite3 *db)
     printf(G_ON"  Your highest rated game:"C_OFF" %s (%.1f / 10.0)\n", high_score_n->valuestring, high_score_s->valuedouble);
     printf(G_ON"  Your lowest rated game:"C_OFF"  %s (%.1f / 10.0)\n\n", low_score_n->valuestring, low_score_s->valuedouble);
 
-    printf(G_ON"Milestones: ....\n");
-    print_bar(62);
+    printf(G_ON"  Milestones:\n");
+    cJSON *item = NULL;
+    cJSON_ArrayForEach(item, milestones) {
+        if (item->valuestring != NULL)
+            printf(Y_ON"  %s"C_OFF"\n", item->valuestring);
+    }
+    print_bar(70);
 
     cJSON_Delete(json_obj);
     d_str_free(response);
     d_str_free(req_json);
 }
 
-
-/*
-
-{
-  "carts": 12,
-  "frac_completed": 0.03350515463917526,
-  "high_score": [
-    10.0,
-    "Zelda Ocarina of Time"
-  ],
-  "in_box": 7,
-  "low_score": [
-    5.4,
-    "Holy Magic Century"
-  ],
-  "manuals": 5,
-  "sealed": 6,
-  "top_dev": [
-    "Rare",
-    4
-  ],
-  "top_genre": [
-    "Platform",
-    4
-  ],
-  "top_pub": [
-    "Nintendo",
-    8
-  ]
-}
-
- */
-
-
 // Trivia game ----------------------------------------------------------------
 
-void trivia_game();
+void trivia_game(sqlite3 *db)
+{
+    D_String *req_json = d_str_init("{\"records\": ");
+    collection_to_json_arr(db, req_json);
+    d_str_append(req_json, "}");
 
-//TEST Search/filter
-//D_String *json = get_filter_json(db, "collection", "title", "Super", "in");
-//printf("Sent: \n%s\n\n", json->data);
-//D_String *test = call_filter_microservice("127.0.0.1:5003/api/filter", json);
-//printf("Response: \n%s\n\n", test->data);
-// TEST image service
-//D_String *test = get_img_by_id("386");
-//viu_display_image(test);
-//d_str_free(test);
+    D_String *response = post_req_service("127.0.0.1:5013/api/trivia", req_json);
+
+    printf("%s\n", response->data);
+
+    cJSON *trivia_obj = cJSON_Parse(response->data);
+    cJSON *question = cJSON_GetObjectItem(trivia_obj, "question");
+    cJSON *answer = cJSON_GetObjectItem(trivia_obj, "answer");
+
+    print_bar(70);
+    printf(G_ON"  Trivia Question: "Y_ON"%s"C_OFF"\n", question->valuestring);
+    print_bar(70);
+
+    char input_buf[256];
+    get_input_str(input_buf, sizeof(input_buf));
+
+    if (!strncmp(answer->valuestring, input_buf, strlen(answer->valuestring))) {
+        printf(Y_ON"CORRECT!!"C_OFF" Great Job!\n\n");
+    } else {
+        printf(R_ON"WRONG!!"C_OFF" The correct answer is: "Y_ON"%s"C_OFF"\n"
+               "Better luck next time!\n\n", answer->valuestring);
+    }
+
+    req_json->size = 0;
+    d_str_append(req_json, "{\"trivia\": ");
+    d_str_append(req_json, response->data);
+    d_str_append(req_json, ", \"answer\": \"");
+    d_str_append(req_json, input_buf);
+    d_str_append(req_json, "\"}");
+
+    d_str_free(response);
+    response = post_req_service("127.0.0.1:5013/api/trivia/update-score", req_json);
+
+    cJSON *score = cJSON_Parse(response->data);
+    cJSON *correct = cJSON_GetObjectItem(score, "correct");
+    cJSON *incorrect = cJSON_GetObjectItem(score, "incorrect");
+
+    printf("Score:\n"Y_ON"Correct answers:     "C_OFF"%d\n"
+           R_ON"Incorrect answers:   "C_OFF"%d\n\n",
+           correct->valueint, incorrect->valueint);
+
+    cJSON_Delete(score);
+    cJSON_Delete(trivia_obj);
+    d_str_free(req_json);
+    d_str_free(response);
+}

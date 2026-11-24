@@ -19,6 +19,7 @@
 #include <curl/curl.h>
 
 #include "cJSON.h"
+#include "libbase64.h"
 
 // reference for sqlite wrapper function --------------------------------------
 // int sqlite3_exec(
@@ -133,7 +134,7 @@ void filter_and_print(sqlite3 *db, const char *table_name, const char *value, co
 int upload_img_to_service(const char *url, const char *img_file);
 int upload_all_images(sqlite3 *db);
 D_String *get_img_by_id(const char *game_id);
-int viu_display_image(D_String *img_blob, int width);
+int viu_display_image(char *img_id, int width);
 
 // random string service
 D_String *get_random_msg(const char *group);
@@ -563,14 +564,9 @@ void print_game_table(Table *game_table, const char option, int img_width)
     if (option == '3') {
         Row *game_info = table_get_row(game_table, 0);
         print_bar(57);
-        D_String *img_blob = get_img_by_id(row_get_field_str(game_info, 0));
-        if (img_blob != NULL) {
-            viu_display_image(img_blob, img_width);
-            d_str_free(img_blob);
-        }
-        else {
-            printf("  (no image)\n\n");
-        }
+
+        viu_display_image(row_get_field_str(game_info, 0), img_width);
+
         printf(G_ON
                "  Title: "C_OFF"%s"G_ON"\n"
                "  Release Year: "C_OFF"%s"G_ON"\n"
@@ -593,14 +589,8 @@ void print_game_table(Table *game_table, const char option, int img_width)
         get_checkbox_vals(game_info, checkbox);
 
         // Print the boxart to the terminal using viu
-        D_String *img_blob = get_img_by_id(row_get_field_str(game_info, 0));
-        if (img_blob != NULL) {
-            viu_display_image(img_blob, img_width);
-            d_str_free(img_blob);
-        }
-        else {
-            printf("  (no image)\n\n");
-        }
+        viu_display_image(row_get_field_str(game_info, 0), img_width);
+
         printf(G_ON
                "  Title:"C_OFF" %s"G_ON"\n"
                "  Release Date:"C_OFF" %s"G_ON"\n"
@@ -1504,18 +1494,38 @@ D_String *get_img_by_id(const char *game_id)
     return chunk;
 }
 
-int viu_display_image(D_String *img_blob, int width)
+int viu_display_image(char *img_id, int width)
 {
+    char url[256];
+    snprintf(url, sizeof(url), "127.0.0.1:5002/api/images/%s.png", img_id);
+    D_String *img_json = get_req_service(url);
+
+    cJSON *img = cJSON_Parse(img_json->data);
+    if (!cJSON_IsObject(img)) {
+        printf("  (no image)\n\n");
+        d_str_free(img_json);
+        return 1;
+    }
+    cJSON *img_data = cJSON_GetObjectItem(img, "image_data");
+    size_t img_data_len = strlen(img_data->valuestring);
+
+    char *img_data_decoded = malloc(sizeof(char) * (img_data_len + 1));
+    size_t out_len;
+    base64_decode(img_data->valuestring, img_data_len, img_data_decoded, &out_len, 0);
+
     char command[64];
     snprintf(command, sizeof(command), "viu - -x 2 -w %d", width);
     FILE *p = popen(command, "w");
     if (!p) return 1;
 
-    size_t rc = fwrite(img_blob->data, sizeof(*img_blob->data), img_blob->size, p);
+    size_t rc = fwrite(img_data_decoded, sizeof(*img_data_decoded), out_len, p);
     if (rc == -1) return 1;
 
-    pclose(p);
     printf("\n");
+
+    pclose(p);
+    free(img_data_decoded);
+    cJSON_Delete(img);
     return 0;
 }
 

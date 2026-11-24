@@ -148,6 +148,9 @@ void trivia_game(sqlite3 *db);
 
 int main(void)
 {
+    CURLcode result = curl_global_init(CURL_GLOBAL_DEFAULT);
+    if (result != CURLE_OK) return 1;
+
     sqlite3 *db;
     int rc;
     char option = '0';
@@ -242,6 +245,7 @@ int main(void)
         }
     }
     sqlite3_close(db);
+    curl_global_cleanup();
     return 0;
 }
 
@@ -943,7 +947,7 @@ void menu_browse_collection(sqlite3 *db)
             trivia_game(db);
             break;
         }
-        }
+    }
     printf("\nBack to main menu...\n\n");
 }
 
@@ -1218,9 +1222,6 @@ D_String *post_req_service(const char *url, D_String *json)
     chunk->data = malloc(1);
     chunk->size = 0;
 
-    CURLcode result = curl_global_init(CURL_GLOBAL_ALL);
-    if (result != CURLE_OK) return NULL;
-
     CURL *curl = curl_easy_init();
     if (curl) {
         CURLcode res;
@@ -1252,9 +1253,9 @@ D_String *post_req_service(const char *url, D_String *json)
             d_str_free(chunk);
             return NULL;
         }
+        curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
     }
-    curl_global_cleanup();
     return chunk;
 }
 
@@ -1266,9 +1267,6 @@ D_String *get_req_service(const char *url)
     D_String *chunk = malloc(sizeof(D_String));
     chunk->data = malloc(1);
     chunk->size = 0;
-
-    CURLcode result = curl_global_init(CURL_GLOBAL_ALL);
-    if (result != CURLE_OK) return NULL;
 
     CURL *curl = curl_easy_init();
     if (curl) {
@@ -1298,9 +1296,9 @@ D_String *get_req_service(const char *url)
             d_str_free(chunk);
             return NULL;
         }
+        curl_slist_free_all(headers);
         curl_easy_cleanup(curl);
     }
-    curl_global_cleanup();
     return chunk;
 }
 
@@ -1455,9 +1453,6 @@ D_String *get_img_by_id(const char *game_id)
     chunk->data = malloc(1);
     chunk->size = 0;
 
-    CURLcode result = curl_global_init(CURL_GLOBAL_ALL);
-    if (result != CURLE_OK) return NULL;
-
     CURLcode ret;
     CURL *curl = curl_easy_init();
     if (curl) {
@@ -1485,7 +1480,6 @@ D_String *get_img_by_id(const char *game_id)
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status_code);
         curl_easy_cleanup(curl);
     }
-    curl_global_cleanup();
 
     if (status_code != 200) {
         d_str_free(chunk);
@@ -1524,6 +1518,7 @@ int viu_display_image(char *img_id, int width)
     printf("\n");
 
     pclose(p);
+    d_str_free(img_json);
     free(img_data_decoded);
     cJSON_Delete(img);
     return 0;

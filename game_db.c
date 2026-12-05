@@ -1615,8 +1615,6 @@ void trivia_game(sqlite3 *db)
 
     D_String *response = post_req_service("127.0.0.1:5013/api/trivia", req_json);
 
-    printf("%s\n", response->data);
-
     cJSON *trivia_obj = cJSON_Parse(response->data);
     cJSON *question = cJSON_GetObjectItem(trivia_obj, "question");
     cJSON *answer = cJSON_GetObjectItem(trivia_obj, "answer");

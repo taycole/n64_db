@@ -2,8 +2,15 @@
 
 PRAGMA foreign_keys = ON;
 
+DROP TABLE IF EXISTS boxart;
 DROP TABLE IF EXISTS collection;
 DROP TABLE IF EXISTS game_data;
+
+CREATE TABLE boxart (
+  id INTEGER PRIMARY KEY,
+  image_data BLOB NOT NULL,
+  mimetype TEXT NOT NULL
+);
 
 CREATE TABLE game_data (
   game_id INTEGER PRIMARY KEY,

@@ -15,12 +15,10 @@
 #include <dirent.h>
 #include <unistd.h>
 #include <assert.h>
+#include <time.h>
 
 #include <sqlite3.h>
-#include <curl/curl.h>
 
-#include "cJSON.h"
-#include "libbase64.h"
 
 // Defines, structs -----------------------------------------------------------
 
@@ -125,9 +123,6 @@ void trivia_game(sqlite3 *db);
 
 int main(void)
 {
-    CURLcode result = curl_global_init(CURL_GLOBAL_DEFAULT);
-    if (result != CURLE_OK) return 1;
-
     sqlite3 *db;
     int rc;
     char option = '0';
@@ -210,7 +205,6 @@ int main(void)
         }
     }
     sqlite3_close(db);
-    curl_global_cleanup();
     return 0;
 }
 
@@ -630,18 +624,6 @@ int get_select_result(void *table, int col_count, char **strings_obtained, char 
     table_append_row(t, select_row);
     return 0;
 }
-
-/**
- * Callback to load result of SQL query as a JSON array
- */
-int get_select_json_arr(void *d_str_arr, int col_count, char **strings_obtained, char **col_names)
-{
-    D_String *json_arr = (D_String *)d_str_arr;
-    d_str_append(json_arr, strings_obtained[0]);
-
-    return 0;
-}
-
 
 // Database CRUD functionality ------------------------------------------------
 

@@ -71,6 +71,7 @@ Table *table_init(void);
 void table_free(Table *t);
 void table_resize(Table *t, size_t new_capacity);
 void table_append_row(Table *t, Row *r);
+
 D_String *table_get_field(Table *t, size_t row_idx, const char *colname);
 char *table_get_field_str(Table *t, size_t row_idx, const char *colname);
 
@@ -82,12 +83,10 @@ int get_input_str(char *input_buf, int buf_size);
 void print_bar(int length);
 void get_checkbox_vals(Table *t, size_t row_idx, char *checkbox);
 void print_game_table(sqlite3 *db, Table *game_table, const char option, int img_width);
-Table *select_to_table(sqlite3 *db, const char* command);
+Table *select_to_table(sqlite3 *db, const char* command, const char *param);
 
 // sqlite3 callback functions
 int get_select_result(void *table, int col_count, char **strings_obtained, char **col_names);
-int get_select_json_arr(void *json_arr, int col_count, char **strings_obtained, char **col_names);
-int display_img_cb(void *, int col_count, char **strings_obtained, char **col_names);
 
 // Database CRUD actions
 void reset_database(sqlite3 *db);
@@ -103,18 +102,16 @@ void menu_update_game(sqlite3 *db);
 void menu_delete_game(sqlite3 *db);
 
 // Filter by string containment and print
-void filter_and_print(sqlite3 *db, const char *table_name, const char *field_name, const char *value);
+void filter_and_print(sqlite3 *db, const char *table_name, const char *value);
 
-// Image service
-int upload_img_to_service(const char *url, const char *img_file);
+// Display images
 void upload_all_images(sqlite3 *db, const char *dirname);
-D_String *get_img_by_id(const char *game_id);
 int viu_display_image(sqlite3 *db, char *img_id, int width);
 
-// random string service
+// for random fact on startup and random goodbye
 const char *get_random_msg(const char *group);
 
-// Statistics service
+// Calculate and display statistics on game collection
 void display_statistics(sqlite3 *db);
 
 // Trivia game
@@ -556,13 +553,47 @@ void print_game_table(sqlite3 *db, Table *game_table, const char option, int img
 
 /**
  * Helper function to load SQLite command result to a table
+ * TODO: rewrite to use bind
  */
-Table *select_to_table(sqlite3 *db, const char* command)
+Table *select_to_table(sqlite3 *db, const char *command, const char *param)
 {
-    Table *t = table_init();
+    sqlite3_stmt *stmt;
 
-    int rc = sqlite3_exec(db, command, get_select_result, t, NULL);
-    if (rc) die_db("sqlite3_exec in select_to_table", db);
+    int rc = sqlite3_prepare_v2(db, command, -1, &stmt, NULL);
+    if (rc != SQLITE_OK) die_db("Error with prepare stmt in select_to_table", db);
+
+    sqlite3_bind_text(stmt, 1, param, -1, SQLITE_STATIC);
+
+    Table *t = table_init();
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        D_String *curr_col = NULL;
+        int col_count = sqlite3_column_count(stmt);
+
+        if (t->size == 0) {
+            Row *header_row = row_init();
+            for (int i = 0; i < col_count; i++) {
+                curr_col = d_str_init(NULL);
+                const char *col = sqlite3_column_name(stmt, i);
+                if (col != NULL)
+                    d_str_append(curr_col, col);
+
+                row_append_field(header_row, curr_col);
+            }
+            table_append_row(t, header_row);
+        }
+        Row *game_row = row_init();
+        for (int i = 0; i < col_count; i++) {
+            curr_col = d_str_init(NULL);
+            const char *col = (const char *)sqlite3_column_text(stmt, i);
+            if (col != NULL)
+                d_str_append(curr_col, col);
+
+            row_append_field(game_row, curr_col);
+        }
+        table_append_row(t, game_row);
+    }
+    rc = sqlite3_finalize(stmt);
+    if (rc != SQLITE_OK) die_db("error finalizing stmt in select_to_table", db);
 
     return t;
 }
@@ -570,11 +601,11 @@ Table *select_to_table(sqlite3 *db, const char* command)
 /**
  * Loads game info as the JOIN of game_data and collection tables to
  * memory. Searches by title.
+ * TODO: Change to use a prepared statement with bind
  */
 Table *game_to_table(sqlite3 *db, const char *title)
 {
-    char command[512];
-    snprintf(command, sizeof(command),
+    const char *command = (
              "SELECT collection.game_id, collection.collection_id, "
                     "game_data.title, game_data.release_date, "
                     "game_data.developer, game_data.publisher, "
@@ -583,9 +614,10 @@ Table *game_to_table(sqlite3 *db, const char *title)
                     "collection.manual, collection.sealed "
              "FROM game_data JOIN collection "
              "ON collection.game_id = game_data.game_id "
-             "WHERE game_data.title=\"%s\";", title);
+             "WHERE game_data.title = ?;"
+    );
 
-     return select_to_table(db, command);
+    return select_to_table(db, command, title);
 }
 
 // sqlite3 callback functions -------------------------------------------------
@@ -653,10 +685,6 @@ void reset_database(sqlite3 *db)
     upload_all_images(db, "./boxart_by_id");
 
     printf("Database reset!!\n\n");
-    // Upload all image files to microservice
-    //int rc = upload_all_images(db);
-    //if (rc) die_db("Failed to upload images in reset_database", db);
-
 }
 
 /**
@@ -703,16 +731,20 @@ void add_to_collection(sqlite3 *db, Table *t, size_t row_idx)
  */
 void display_collection(sqlite3 *db)
 {
-    char *command = "SELECT game_data.game_id, collection.collection_id,"
-                           "game_data.title, game_data.release_date, "
-                           "game_data.developer, game_data.publisher, "
-                           "game_data.genre, game_data.score, "
-                           "collection.cart, collection.boxed, "
-                           "collection.manual, collection.sealed "
-                    "FROM game_data JOIN collection "
-                    "ON collection.game_id = game_data.game_id";
+    const char *command = (
+        "SELECT game_data.game_id, collection.collection_id,"
+               "game_data.title, game_data.release_date, "
+               "game_data.developer, game_data.publisher, "
+               "game_data.genre, game_data.score, "
+               "collection.cart, collection.boxed, "
+               "collection.manual, collection.sealed "
+        "FROM game_data JOIN collection "
+        "ON collection.game_id = game_data.game_id"
+    );
 
-    Table *collection = select_to_table(db, command);
+    Table *collection = table_init();
+    int rc = sqlite3_exec(db, command, get_select_result, collection, NULL);
+    if (rc) die_db("sqlite3_exec in display_collection", db);
 
     printf("Would you like to see all information or just a list of titles?\n\n"
            G_ON
@@ -757,7 +789,7 @@ Table *search_collection(sqlite3 *db, const char* prompt)
             printf("Looks like you don't have that game in your collection!\n"
                    "Here are the closest matches:\n\n");
 
-            filter_and_print(db, "collection", "title", input_buf);
+            filter_and_print(db, "collection", input_buf);
 
             printf("\nTry again?\n(y/n) ");
 
@@ -915,24 +947,23 @@ void menu_add_game(sqlite3 *db)
 
         printf("\n\nYou entered: \"%s\". Checking if it exists in game_data...\n", input_buf);
 
-        char command[384 + sizeof(input_buf)];
-        snprintf(command, sizeof(command),
-                 "SELECT game_data.game_id, collection.collection_id, "
-                        "game_data.title, game_data.release_date, "
-                        "game_data.developer, game_data.publisher, "
-                        "game_data.genre, game_data.score "
-                 "FROM game_data LEFT JOIN collection "
-                 "ON game_data.game_id=collection.game_id "
-                 "WHERE game_data.title=\"%s\";", input_buf);
-
-        game_data_result = select_to_table(db, command);
+        const char *command = (
+             "SELECT game_data.game_id, collection.collection_id, "
+                    "game_data.title, game_data.release_date, "
+                    "game_data.developer, game_data.publisher, "
+                    "game_data.genre, game_data.score "
+             "FROM game_data LEFT JOIN collection "
+             "ON game_data.game_id=collection.game_id "
+             "WHERE game_data.title = ?;"
+        );
+        game_data_result = select_to_table(db, command, input_buf);
 
         if (game_data_result->size == 0) {
             table_free(game_data_result);
             printf("Looks like the database doesn't have that game!\n"
                    "Here are the closest matches:\n\n");
 
-            filter_and_print(db, "game_data", "title", input_buf);
+            filter_and_print(db, "game_data", input_buf);
 
             printf("\nTry again?\n(y/n) ");
 
@@ -1034,28 +1065,27 @@ void menu_delete_game(sqlite3 *db)
  * Searches a table for a value within a field and then prints the closest
  * matching result by testing for string containment.
  */
-void filter_and_print(sqlite3 *db, const char *table_name, const char *field_name, const char *value)
+void filter_and_print(sqlite3 *db, const char *table_name, const char *value)
 {
-    char command[128];
+    const char *command = NULL;
     if (!strcmp(table_name, "game_data")) {
-        snprintf(command, sizeof(command), "SELECT %s FROM game_data;", field_name);
+        command = "SELECT title FROM game_data;";
     }
     else if (!strcmp(table_name, "collection")) {
-        snprintf(command, sizeof(command),
-                 "SELECT %s "
-                 "FROM game_data JOIN collection "
-                 "ON game_data.game_id = collection.game_id;", field_name);
+        command = "SELECT title "
+                  "FROM game_data JOIN collection "
+                  "ON game_data.game_id = collection.game_id;";
     }
     else {
-        die_db("err searching in filter_and_print", db);
+        die_db("incorrect table_name in filter_and_print", db);
     }
-
-    Table *t = select_to_table(db, command);
-    if (t == NULL) die_db("select_to_table in filter_and_print", db);
+    Table *t = table_init();
+    int rc = sqlite3_exec(db, command, get_select_result, t, NULL);
+    if (rc) die_db("sqlite3_exec in filter_and_print", db);
 
     print_bar(57);
     for (size_t i = 1; i < t->size; i++) {
-        D_String *f = table_get_field(t, i, field_name);
+        D_String *f = table_get_field(t, i, "title");
         if (strstr(f->data, value) != NULL)
             printf("  %s\n", f->data);
     }
@@ -1122,12 +1152,13 @@ void upload_all_images(sqlite3 *db, const char *dirname)
 
 int viu_display_image(sqlite3 *db, char *img_id, int width)
 {
-    char sql_cmd[128];
     sqlite3_stmt *stmt;
-    snprintf(sql_cmd, sizeof(sql_cmd), "SELECT image_data FROM boxart WHERE id=%s;", img_id);
+    const char *command = "SELECT image_data FROM boxart WHERE id = ?;";
 
-    int rc = sqlite3_prepare(db, sql_cmd, -1, &stmt, NULL);
+    int rc = sqlite3_prepare(db, command, -1, &stmt, NULL);
     if (rc != SQLITE_OK) die_db("error in viu_display_image", db);
+
+    sqlite3_bind_text(stmt, 1, img_id, -1, SQLITE_STATIC);
 
     rc = sqlite3_step(stmt);
     if (rc == SQLITE_ROW) {

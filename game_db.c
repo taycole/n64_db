@@ -1213,6 +1213,7 @@ const char *get_random_msg(const char *group)
     return NULL;
 }
 
+// TODO: calcualte top dev / pub / genre
 void display_statistics(sqlite3 *db)
 {
     Table *collection = table_init();
@@ -1264,6 +1265,8 @@ void display_statistics(sqlite3 *db)
     printf(G_ON"  Your highest rated game:"C_OFF" %s (%.1f / 10.0)\n", max_game, max);
     printf(G_ON"  Your lowest rated game:"C_OFF"  %s (%.1f / 10.0)\n\n", min_game, min);
     print_bar(70);
+
+    table_free(collection);
 }
 
 void trivia_game(sqlite3 *db)

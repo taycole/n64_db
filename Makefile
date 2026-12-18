@@ -1,2 +1,2 @@
 game_db: game_db.c
-	gcc -std=gnu99 -Wall -Werror -g game_db.c -lsqlite3 -o game_db
+	gcc -std=gnu99 -Wall -Werror game_db.c sqlite3.c -o game_db

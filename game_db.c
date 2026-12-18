@@ -17,7 +17,7 @@
 #include <assert.h>
 #include <time.h>
 
-#include <sqlite3.h>
+#include "sqlite3.h"
 
 
 // Defines, structs -----------------------------------------------------------
@@ -123,6 +123,8 @@ int main(void)
     sqlite3 *db;
     int rc;
     char option = '0';
+
+    srand(time(0));
 
     printf(
         G_ON // set terminal to green
@@ -598,28 +600,6 @@ Table *select_to_table(sqlite3 *db, const char *command, const char *param)
     return t;
 }
 
-/**
- * Loads game info as the JOIN of game_data and collection tables to
- * memory. Searches by title.
- * TODO: Change to use a prepared statement with bind
- */
-Table *game_to_table(sqlite3 *db, const char *title)
-{
-    const char *command = (
-             "SELECT collection.game_id, collection.collection_id, "
-                    "game_data.title, game_data.release_date, "
-                    "game_data.developer, game_data.publisher, "
-                    "game_data.genre, game_data.score, "
-                    "collection.cart, collection.boxed, "
-                    "collection.manual, collection.sealed "
-             "FROM game_data JOIN collection "
-             "ON collection.game_id = game_data.game_id "
-             "WHERE game_data.title = ?;"
-    );
-
-    return select_to_table(db, command, title);
-}
-
 // sqlite3 callback functions -------------------------------------------------
 // Format: int (*callback)(void *, int, char **, char **)
 
@@ -774,6 +754,17 @@ Table *search_collection(sqlite3 *db, const char* prompt)
 {
     char input_buf[128];
     Table *game_from_collection = NULL;
+    const char *command = (
+             "SELECT collection.game_id, collection.collection_id, "
+                    "game_data.title, game_data.release_date, "
+                    "game_data.developer, game_data.publisher, "
+                    "game_data.genre, game_data.score, "
+                    "collection.cart, collection.boxed, "
+                    "collection.manual, collection.sealed "
+             "FROM game_data JOIN collection "
+             "ON collection.game_id = game_data.game_id "
+             "WHERE game_data.title = ?;"
+    );
 
     while (1) {
         printf("%s", prompt);
@@ -782,7 +773,7 @@ Table *search_collection(sqlite3 *db, const char* prompt)
 
         printf("\nYou entered: \"%s\". Checking if exists in collection...\n\n", input_buf);
 
-        game_from_collection = game_to_table(db, input_buf);
+        game_from_collection = select_to_table(db, command, input_buf);
 
         if (game_from_collection->size == 0) {
             table_free(game_from_collection);
@@ -921,10 +912,10 @@ void menu_browse_collection(sqlite3 *db)
             }
             break;
         case '3':
-            //display_statistics(db);
+            display_statistics(db);
             break;
         case '4':
-            //trivia_game(db);
+            trivia_game(db);
             break;
         }
     }
@@ -1058,9 +1049,6 @@ void menu_delete_game(sqlite3 *db)
     table_free(game_from_collection);
 }
 
-
-// Filter service -------------------------------------------------------------
-
 /**
  * Searches a table for a value within a field and then prints the closest
  * matching result by testing for string containment.
@@ -1183,9 +1171,7 @@ int viu_display_image(sqlite3 *db, char *img_id, int width)
     return 0;
 }
 
-
-
-// random string service ------------------------------------------------------
+// Extra features within interaction menu -------------------------------------
 
 /**
  * Gets a random string from the microservice by group
@@ -1216,7 +1202,6 @@ const char *get_random_msg(const char *group)
     };
     static const int goodbye_size = 8;
 
-    srand(time(0));
     int index = rand();
 
     if (!strcmp(group, "facts"))
@@ -1228,126 +1213,107 @@ const char *get_random_msg(const char *group)
     return NULL;
 }
 
-
-// Statistics service ---------------------------------------------------------
-
-/*
-  
 void display_statistics(sqlite3 *db)
 {
-    D_String *req_json = d_str_init("{\"records\": ");
-    collection_to_json_arr(db, req_json);
-    d_str_append(req_json, "}");
+    Table *collection = table_init();
+    const char *command = (
+         "SELECT collection.game_id, collection.collection_id, "
+                "game_data.title, game_data.release_date, "
+                "game_data.developer, game_data.publisher, "
+                "game_data.genre, game_data.score, "
+                "collection.cart, collection.boxed, "
+                "collection.manual, collection.sealed "
+         "FROM game_data JOIN collection "
+         "ON collection.game_id = game_data.game_id;"
+    );
+    int rc = sqlite3_exec(db, command, get_select_result, collection, NULL);
+    if (rc) die_db("sqlite3_exec in display_statistics", db);
 
-    D_String *response = post_req_service("127.0.0.1:5012/api/stats", req_json);
+    float frac_completed = 0.0f;
+    if (collection->size != 0) frac_completed = (float)(collection->size - 1) / 388.0;
 
-    //printf("%s\n", response->data);
-    cJSON *json_obj = cJSON_Parse(response->data);
-    if (json_obj == NULL) die_db("error parsing json in display_statistics", db);
+    int carts = 0, boxed = 0, manuals = 0, sealed = 0;
+    float max = 0.0f, min = 11.0f;
+    const char *max_game = NULL, *min_game = NULL;
 
-    cJSON *frac = cJSON_GetObjectItem(json_obj, "frac_completed");
-    cJSON *carts = cJSON_GetObjectItem(json_obj, "carts");
-    cJSON *in_box = cJSON_GetObjectItem(json_obj, "in_box");
-    cJSON *manuals = cJSON_GetObjectItem(json_obj, "manuals");
-    cJSON *sealed = cJSON_GetObjectItem(json_obj, "sealed");
+    for (int i = 1; i < collection->size; i++) {
+        if (table_get_field_str(collection, i, "cart")[0] == '1') carts++;
+        if (table_get_field_str(collection, i, "boxed")[0] == '1') boxed++;
+        if (table_get_field_str(collection, i, "manual")[0] == '1') manuals++;
+        if (table_get_field_str(collection, i, "sealed")[0] == '1') sealed++;
 
-    cJSON *top_dev = cJSON_GetObjectItem(json_obj, "top_dev");
-    cJSON *top_dev_g = cJSON_GetArrayItem(top_dev, 0);
-    cJSON *top_dev_s = cJSON_GetArrayItem(top_dev, 1);
-
-    cJSON *top_pub = cJSON_GetObjectItem(json_obj, "top_pub");
-    cJSON *top_pub_g = cJSON_GetArrayItem(top_pub, 0);
-    cJSON *top_pub_s = cJSON_GetArrayItem(top_pub, 1);
-
-    cJSON *top_genre = cJSON_GetObjectItem(json_obj, "top_genre");
-    cJSON *top_genre_g = cJSON_GetArrayItem(top_genre, 0);
-    cJSON *top_genre_s = cJSON_GetArrayItem(top_genre, 1);
-
-    cJSON *high_score = cJSON_GetObjectItem(json_obj, "high_score");
-    cJSON *high_score_s = cJSON_GetArrayItem(high_score, 0);
-    cJSON *high_score_n = cJSON_GetArrayItem(high_score, 1);
-
-    cJSON *low_score = cJSON_GetObjectItem(json_obj, "low_score");
-    cJSON *low_score_s = cJSON_GetArrayItem(low_score, 0);
-    cJSON *low_score_n = cJSON_GetArrayItem(low_score, 1);
-
-    cJSON *milestones = cJSON_GetObjectItem(json_obj, "milestones");
-
-    print_bar(70);
-    printf(G_ON"  Percentage completed:"C_OFF" %.2f%%\n", frac->valuedouble*100);
-    printf(G_ON"  Number of carts:"C_OFF" %d\n", carts->valueint);
-    printf(G_ON"  Number of games in box:"C_OFF" %d\n", in_box->valueint);
-    printf(G_ON"  Number of manuals:"C_OFF" %d\n", manuals->valueint);
-    printf(G_ON"  Number of sealed games:"C_OFF" %d\n\n", sealed->valueint);
-    printf(G_ON"  Top developer:"C_OFF" %s (%d games)\n", top_dev_g->valuestring, top_dev_s->valueint);
-    printf(G_ON"  Top publisher:"C_OFF" %s (%d games)\n", top_pub_g->valuestring, top_pub_s->valueint);
-    printf(G_ON"  Top genre:"C_OFF"     %s (%d games)\n\n", top_genre_g->valuestring, top_genre_s->valueint);
-    printf(G_ON"  Your highest rated game:"C_OFF" %s (%.1f / 10.0)\n", high_score_n->valuestring, high_score_s->valuedouble);
-    printf(G_ON"  Your lowest rated game:"C_OFF"  %s (%.1f / 10.0)\n\n", low_score_n->valuestring, low_score_s->valuedouble);
-
-    printf(G_ON"  Milestones:\n");
-    cJSON *item = NULL;
-    cJSON_ArrayForEach(item, milestones) {
-        if (item->valuestring != NULL)
-            printf(Y_ON"  %s"C_OFF"\n", item->valuestring);
+        float tmp = strtof(table_get_field_str(collection, i, "score"), NULL);
+        if (tmp > max) {
+            max = tmp;
+            max_game = table_get_field_str(collection, i, "title");
+        }
+        if (tmp < min) {
+            min = tmp;
+            min_game = table_get_field_str(collection, i, "title");
+        }
     }
     print_bar(70);
-
-    cJSON_Delete(json_obj);
-    d_str_free(response);
-    d_str_free(req_json);
+    printf(G_ON"  Percentage completed:"C_OFF" %.2f%%\n", frac_completed * 100);
+    printf(G_ON"  Number of carts:"C_OFF" %d\n", carts);
+    printf(G_ON"  Number of games in box:"C_OFF" %d\n", boxed);
+    printf(G_ON"  Number of manuals:"C_OFF" %d\n", manuals);
+    printf(G_ON"  Number of sealed games:"C_OFF" %d\n\n", sealed);
+    //printf(G_ON"  Top developer:"C_OFF" %s (%d games)\n", top_dev_g->valuestring, top_dev_s->valueint);
+    //printf(G_ON"  Top publisher:"C_OFF" %s (%d games)\n", top_pub_g->valuestring, top_pub_s->valueint);
+    //printf(G_ON"  Top genre:"C_OFF"     %s (%d games)\n\n", top_genre_g->valuestring, top_genre_s->valueint);
+    printf(G_ON"  Your highest rated game:"C_OFF" %s (%.1f / 10.0)\n", max_game, max);
+    printf(G_ON"  Your lowest rated game:"C_OFF"  %s (%.1f / 10.0)\n\n", min_game, min);
+    print_bar(70);
 }
-
-// Trivia game ----------------------------------------------------------------
 
 void trivia_game(sqlite3 *db)
 {
-    D_String *req_json = d_str_init("{\"records\": ");
-    collection_to_json_arr(db, req_json);
-    d_str_append(req_json, "}");
+    static int correct = 0, incorrect = 0;
 
-    D_String *response = post_req_service("127.0.0.1:5013/api/trivia", req_json);
+    Table *collection = table_init();
+    const char *command = (
+         "SELECT game_data.title, game_data.release_date, "
+                "game_data.developer, game_data.publisher, "
+                "game_data.genre, game_data.score "
+         "FROM game_data JOIN collection "
+         "ON collection.game_id = game_data.game_id;"
+    );
+    int rc = sqlite3_exec(db, command, get_select_result, collection, NULL);
+    if (rc) die_db("sqlite3_exec in display_statistics", db);
 
-    cJSON *trivia_obj = cJSON_Parse(response->data);
-    cJSON *question = cJSON_GetObjectItem(trivia_obj, "question");
-    cJSON *answer = cJSON_GetObjectItem(trivia_obj, "answer");
+    Row *header_row = collection->data[0];
 
-    print_bar(70);
-    printf(G_ON"  Trivia Question: "Y_ON"%s"C_OFF"\n", question->valuestring);
-    print_bar(70);
+    size_t rand_f_idx = rand() % header_row->size;
+    if (rand_f_idx == 0) rand_f_idx++;
+
+    size_t rand_record = rand() % collection->size;
+    if (rand_record == 0) rand_record++;
+
+    D_String *rand_field = header_row->data[rand_f_idx];
+    const char *rand_title = table_get_field_str(collection, rand_record, "title");
+    D_String *answer = table_get_field(collection, rand_record, rand_field->data);
+
+    print_bar(90);
+    printf(G_ON"  Trivia Question: "Y_ON"What is the %s of %s"C_OFF"\n", rand_field->data, rand_title);
+    print_bar(90);
 
     char input_buf[256];
     get_input_str(input_buf, sizeof(input_buf));
 
-    if (!strncmp(answer->valuestring, input_buf, strlen(answer->valuestring))) {
+    if (!strncmp(answer->data, input_buf, answer->size)) {
         printf(Y_ON"CORRECT!!"C_OFF" Great Job!\n\n");
+        correct++;
     } else {
         printf(R_ON"WRONG!!"C_OFF" The correct answer is: "Y_ON"%s"C_OFF"\n"
-               "Better luck next time!\n\n", answer->valuestring);
+               "Better luck next time!\n\n", answer->data);
+        incorrect++;
     }
 
-    req_json->size = 0;
-    d_str_append(req_json, "{\"trivia\": ");
-    d_str_append(req_json, response->data);
-    d_str_append(req_json, ", \"answer\": \"");
-    d_str_append(req_json, input_buf);
-    d_str_append(req_json, "\"}");
-
-    d_str_free(response);
-    response = post_req_service("127.0.0.1:5013/api/trivia/update-score", req_json);
-
-    cJSON *score = cJSON_Parse(response->data);
-    cJSON *correct = cJSON_GetObjectItem(score, "correct");
-    cJSON *incorrect = cJSON_GetObjectItem(score, "incorrect");
-
-    printf("Score:\n"Y_ON"Correct answers:     "C_OFF"%d\n"
+    printf("Score this session:\n"
+           Y_ON"Correct answers:     "C_OFF"%d\n"
            R_ON"Incorrect answers:   "C_OFF"%d\n\n",
-           correct->valueint, incorrect->valueint);
+           correct, incorrect);
 
-    cJSON_Delete(score);
-    cJSON_Delete(trivia_obj);
-    d_str_free(req_json);
-    d_str_free(response);
+    table_free(collection);
 }
 
-*/
